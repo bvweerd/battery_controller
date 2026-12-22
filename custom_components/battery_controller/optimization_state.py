@@ -108,6 +108,8 @@ class OptimizationState(DataUpdateCoordinator):
         self._price_sensor = config.get(CONF_PRICE_SENSOR)
         self._unsub_price: Any | None = None
         self._last_price: float | None = None
+        # Since when there is neither a price nor a price model to plan with.
+        self._price_missing_since: datetime | None = None
 
         # Feed-in price sensor tracking (separate entity from the buy price
         # sensor, so it needs its own period-boundary tracking to keep
