@@ -213,9 +213,14 @@ async def async_get_config_entry_diagnostics(
             # Sell above lambda / sqrt(RTE), buy below lambda * sqrt(RTE): both
             # conversions lose sqrt(RTE), so the sell threshold is the higher one.
             "discharge_threshold_eur_kwh": round(
-                shadow_price / sqrt_rte if sqrt_rte > 0 else 0.0, 4
+                shadow_price / sqrt_rte - (data.get("current_export_credit") or 0.0)
+                if sqrt_rte > 0
+                else 0.0,
+                4,
             ),
             "charge_threshold_eur_kwh": round(shadow_price * sqrt_rte, 4),
+            "grid_energy_share": data.get("grid_energy_share"),
+            "current_export_credit": data.get("current_export_credit"),
             "commitment_state": {
                 "action": getattr(optimization_coord, "_committed_action", None),
                 "power_kw": getattr(optimization_coord, "_committed_power", None),
@@ -258,6 +263,8 @@ async def async_get_config_entry_diagnostics(
                 # Feed-in and model forecasts — needed for full simulator fidelity
                 "feed_in_price_forecast": data.get("feed_in_price_forecast"),
                 "price_forecast_model": data.get("price_forecast_model"),
+                # Storage tax credit as the DP received it; None without one
+                "export_credit_forecast": result.export_credit_forecast,
                 "feed_in_price_forecast_model": data.get(
                     "feed_in_price_forecast_model"
                 ),

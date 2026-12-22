@@ -47,6 +47,8 @@ from .const import (
     CONF_PV_MEASURED_PRODUCTION_SENSOR,
     CONF_PV_PRODUCTION_SENSORS,
     CONF_ROUND_TRIP_EFFICIENCY,
+    CONF_STORAGE_TAX_CREDIT,
+    CONF_STORAGE_TAX_START,
     CONF_ZERO_GRID_ENABLED,
     CONF_ZERO_GRID_RESPONSE_TIME_S,
     DEFAULT_CAPACITY_KWH,
@@ -61,6 +63,7 @@ from .const import (
     DEFAULT_PV_DC_EFFICIENCY,
     DEFAULT_PV_ORIENTATION_DEG,
     DEFAULT_PV_TILT_DEG,
+    DEFAULT_STORAGE_TAX_CREDIT,
     DEFAULT_ZERO_GRID_ENABLED,
     DEFAULT_ZERO_GRID_RESPONSE_TIME_S,
     DOMAIN,
@@ -68,6 +71,7 @@ from .const import (
     PV_SUBENTRY_TYPE,
 )
 from .efficiency_curve import parse_efficiency_curve
+from .storage_tax import STORAGE_TAX_START, parse_start_date
 
 if TYPE_CHECKING:
     # Home Assistant 2026.10+ validates with probatio and aliases voluptuous to it
@@ -407,6 +411,20 @@ def _build_main_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
         }
     )
 
+    storage_tax_schema = vol.Schema(
+        {
+            vol.Optional(
+                CONF_STORAGE_TAX_CREDIT,
+                default=d.get(CONF_STORAGE_TAX_CREDIT, DEFAULT_STORAGE_TAX_CREDIT),
+                description={"suggested_value": d.get(CONF_STORAGE_TAX_CREDIT)},
+            ): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=1.0)),
+            vol.Optional(
+                CONF_STORAGE_TAX_START,
+                default=d.get(CONF_STORAGE_TAX_START, STORAGE_TAX_START.isoformat()),
+            ): selector({"date": {}}),
+        }
+    )
+
     return vol.Schema(
         {
             vol.Required("sensors"): section(sensors_schema, {"collapsed": False}),
@@ -414,6 +432,9 @@ def _build_main_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                 optional_sensors_schema, {"collapsed": True}
             ),
             vol.Optional("advanced"): section(advanced_schema, {"collapsed": True}),
+            vol.Optional("storage_tax"): section(
+                storage_tax_schema, {"collapsed": True}
+            ),
         }
     )
 
@@ -427,6 +448,7 @@ def _extract_main_data(user_input: dict[str, Any]) -> dict[str, Any]:
     sensors = user_input.get("sensors", {})
     opt = user_input.get("optional_sensors", {})
     adv = user_input.get("advanced", {})
+    tax = user_input.get("storage_tax", {})
 
     def _g(sect: dict[str, Any], key: str, default: Any = None) -> Any:
         """Get from section dict, falling back to top-level (flat layout)."""
@@ -456,6 +478,13 @@ def _extract_main_data(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_MAX_GRID_POWER_KW: float(
             _g(adv, CONF_MAX_GRID_POWER_KW, DEFAULT_MAX_GRID_POWER_KW)
         ),
+        # Storage tax credit
+        CONF_STORAGE_TAX_CREDIT: float(
+            _g(tax, CONF_STORAGE_TAX_CREDIT, DEFAULT_STORAGE_TAX_CREDIT)
+        ),
+        CONF_STORAGE_TAX_START: parse_start_date(
+            _g(tax, CONF_STORAGE_TAX_START)
+        ).isoformat(),
     }
 
 

@@ -49,6 +49,18 @@
               "zero_grid_response_time_s": "Verwachte vertraging tussen een setpointwijziging en de reactie van de batterij. Begrenst hoe vaak setpoints worden bijgewerkt om oscillatie te voorkomen.",
               "max_grid_power_kw": "De optimizer houdt gepland laden binnen deze grens en behandelt teruglevering daarboven als afgeregeld (geen terugleveropbrengst). Zet op 0 voor geen limiet."
             }
+          },
+          "storage_tax": {
+            "name": "Belastingcorrectie voor opslag (vanaf 2027)",
+            "description": "Vanaf 1 januari 2027 mag een leverancier de energiebelasting weglaten voor netstroom die alleen in je batterij is opgeslagen en weer is teruggeleverd. Je leverancier beslist: vraag of die meedoet en of jouw batterij in aanmerking komt, want sturing door een derde partij kan dat uitsluiten. Laat de correctie op 0 staan als je het niet zeker weet.",
+            "data": {
+              "storage_tax_credit": "Correctie per kWh (EUR/kWh, 0 = uit)",
+              "storage_tax_start": "Startdatum"
+            },
+            "data_description": {
+              "storage_tax_credit": "Wat je leverancier vergoedt of weglaat per kWh netstroom die de batterij teruglevert. De energiebelasting voor 2027 is ongeveer 0,088 exclusief btw, of 0,106 inclusief btw. De correctie komt nooit bij de terugleverprijs en geldt niet voor zonnestroom. Hiervoor zijn een sensor voor afgenomen netvermogen en een vermogenssensor per batterij nodig.",
+              "storage_tax_start": "Eerste dag waarop je leverancier de correctie toepast. Een datum vóór 1 januari 2027 telt als 1 januari 2027."
+            }
           }
         }
       }
@@ -108,6 +120,10 @@
     "weather_data_stale": {
       "title": "Weerdata is verouderd (open-meteo)",
       "description": "De weerdata is {age_hours} uur oud en wordt niet meer ververst. De kwaliteit van de PV-voorspelling neemt af naarmate de data veroudert. Controleer je internetverbinding of de status van open-meteo; herlaad de integratie als het probleem aanhoudt."
+    },
+    "storage_tax_not_measurable": {
+      "title": "Belastingcorrectie voor opslag staat uit: vermogenssensoren ontbreken",
+      "description": "Er is een belastingcorrectie voor opslag ingesteld, maar de herkomst van de energie in de batterij is niet te volgen. De planning rekent zonder de correctie. Voeg een sensor voor afgenomen netvermogen toe in de opties en een vermogenssensor bij elke batterij, of zet de correctie op 0."
     }
   },
   "options": {
@@ -159,6 +175,18 @@
               "zero_grid_enabled": "Schakelt realtime batterijsturing in om de netuitwisseling te minimaliseren. Vereist sensoren voor afgenomen en teruggeleverd vermogen.",
               "zero_grid_response_time_s": "Verwachte vertraging tussen een setpointwijziging en de reactie van de batterij. Begrenst hoe vaak setpoints worden bijgewerkt om oscillatie te voorkomen.",
               "max_grid_power_kw": "De optimizer houdt gepland laden binnen deze grens en behandelt teruglevering daarboven als afgeregeld (geen terugleveropbrengst). Zet op 0 voor geen limiet."
+            }
+          },
+          "storage_tax": {
+            "name": "Belastingcorrectie voor opslag (vanaf 2027)",
+            "description": "Vanaf 1 januari 2027 mag een leverancier de energiebelasting weglaten voor netstroom die alleen in je batterij is opgeslagen en weer is teruggeleverd. Je leverancier beslist: vraag of die meedoet en of jouw batterij in aanmerking komt, want sturing door een derde partij kan dat uitsluiten. Laat de correctie op 0 staan als je het niet zeker weet.",
+            "data": {
+              "storage_tax_credit": "Correctie per kWh (EUR/kWh, 0 = uit)",
+              "storage_tax_start": "Startdatum"
+            },
+            "data_description": {
+              "storage_tax_credit": "Wat je leverancier vergoedt of weglaat per kWh netstroom die de batterij teruglevert. De energiebelasting voor 2027 is ongeveer 0,088 exclusief btw, of 0,106 inclusief btw. De correctie komt nooit bij de terugleverprijs en geldt niet voor zonnestroom. Hiervoor zijn een sensor voor afgenomen netvermogen en een vermogenssensor per batterij nodig.",
+              "storage_tax_start": "Eerste dag waarop je leverancier de correctie toepast. Een datum vóór 1 januari 2027 telt als 1 januari 2027."
             }
           }
         }

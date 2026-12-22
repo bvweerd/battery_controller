@@ -58,12 +58,19 @@ from .optimization_fail_safe import (
     FailSafeControl,
 )
 from .optimizer import optimize_battery_schedule
+from .storage_tax import PlanInputs, optimize_with_storage_credit
+from .storage_tax_tracker import GridShareTracker
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class OptimizationCoordinator(FailSafeControl):
     """Coordinator for battery optimization."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize the coordinator."""
+        super().__init__(*args, **kwargs)
+        self.grid_share_tracker = GridShareTracker(self)
 
     @property
     def control_mode(self) -> str:
@@ -146,6 +153,8 @@ class OptimizationCoordinator(FailSafeControl):
             self._async_load_charge_eff_calibration(),
             self._async_load_discharge_eff_calibration(),
         )
+
+        await self.grid_share_tracker.async_start()
 
         # Re-learn price pattern every 24 h so new data is picked up automatically,
         # and so the model becomes available shortly after a fresh install.
@@ -693,6 +702,7 @@ class OptimizationCoordinator(FailSafeControl):
             if unsub:
                 unsub()
                 setattr(self, attr, None)
+        await self.grid_share_tracker.async_stop()
         await super().async_shutdown()
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -1278,21 +1288,47 @@ class OptimizationCoordinator(FailSafeControl):
             degradation_cost / (2 * usable_kwh) if usable_kwh > 0 else degradation_cost
         )
 
-        result = await self.hass.async_add_executor_job(
-            optimize_battery_schedule,
-            battery_config,
-            battery_state.soc_kwh,
-            resampled_prices,
-            resampled_feed_in,
-            pv_forecast,
-            consumption_forecast,
-            step_durations_hours,
-            degradation_cost_per_kwh,
-            min_spread,
-            pv_dc_forecast,
-            charge_eff_curve_override,
-            discharge_eff_curve_override,
+        storage_credit = self.grid_share_tracker.credit_forecast(
+            step_starts[:n_steps],
+            step_starts[n_steps - 1]
+            + timedelta(hours=step_durations_hours[n_steps - 1]),
         )
+        if storage_credit is None or resampled_feed_in is None:
+            result = await self.hass.async_add_executor_job(
+                optimize_battery_schedule,
+                battery_config,
+                battery_state.soc_kwh,
+                resampled_prices,
+                resampled_feed_in,
+                pv_forecast,
+                consumption_forecast,
+                step_durations_hours,
+                degradation_cost_per_kwh,
+                min_spread,
+                pv_dc_forecast,
+                charge_eff_curve_override,
+                discharge_eff_curve_override,
+            )
+        else:
+            result = await self.hass.async_add_executor_job(
+                optimize_with_storage_credit,
+                PlanInputs(
+                    battery_config=battery_config,
+                    current_soc_kwh=battery_state.soc_kwh,
+                    price_forecast=resampled_prices,
+                    feed_in_forecast=resampled_feed_in,
+                    pv_forecast=pv_forecast,
+                    consumption_forecast=consumption_forecast,
+                    step_durations_hours=step_durations_hours,
+                    degradation_cost_per_kwh=degradation_cost_per_kwh,
+                    min_price_spread=min_spread,
+                    pv_dc_forecast=pv_dc_forecast,
+                    charge_eff_curve_override=charge_eff_curve_override,
+                    discharge_eff_curve_override=discharge_eff_curve_override,
+                ),
+                storage_credit,
+                self.grid_share_tracker.grid_share,
+            )
 
         self._last_result = result
         # The setpoints themselves are snapshotted further down, once the split
@@ -1518,6 +1554,12 @@ class OptimizationCoordinator(FailSafeControl):
             "shadow_price_eur_kwh": round(result.shadow_price_eur_kwh, 4),
             "raw_total_cost": result.raw_total_cost,
             "raw_savings": result.raw_savings,
+            "grid_energy_share": (
+                self.grid_share_tracker.grid_share
+                if self.grid_share_tracker.enabled
+                else None
+            ),
+            "current_export_credit": result.current_export_credit,
             "current_price": resampled_prices[0] if resampled_prices else 0.0,
             "current_feed_in_price": self._current_feed_in_price(resampled_feed_in),
             "price_forecast_source": price_forecast_source,

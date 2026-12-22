@@ -132,7 +132,10 @@ function passiveDcChargeWh(pvDcW, dcEff, stepH, headroomWh, budgetWh) {
 
 function calculateStepCost(stepH, socWh, actionW, gridPrice, feedInPrice,
     pvW, consumW, chargeCurve, dischargeCurve, degradCostPerKwh, pvDcCoupled, pvDcW, pvDcEfficiency, maxGridPowerKw, maxSocWh,
-    chargeEffPre = null, dischargeEffPre = null, arbitrageCostPerKwh = 0, maxChargeKw = 0) {
+    chargeEffPre = null, dischargeEffPre = null, arbitrageCostPerKwh = 0, maxChargeKw = 0,
+    exportCreditPerKwh = 0) {
+  // exportCreditPerKwh is the storage tax credit on battery export, never on PV
+  // export (mirrors optimizer.py section 5).
   // arbitrageCostPerKwh is half the configured min_price_spread, charged per
   // kWh of COMMANDED AC throughput so one full cycle carries
   // 2 * degradation + min_price_spread.  Passive DC PV is exempt: it happens
@@ -205,7 +208,10 @@ function calculateStepCost(stepH, socWh, actionW, gridPrice, feedInPrice,
   }
 
   const energyKwh = Math.abs(netGridW) * stepH / 1000;
-  const gridCost  = netGridW > 0 ? energyKwh * gridPrice : -energyKwh * feedInPrice;
+  let gridCost    = netGridW > 0 ? energyKwh * gridPrice : -energyKwh * feedInPrice;
+  if (exportCreditPerKwh > 0 && actionW < 0 && netGridW < 0) {
+    gridCost -= Math.min(-netGridW, -actionW) * stepH / 1000 * exportCreditPerKwh;
+  }
   const degradCost = (acThroughputKwh + passiveThroughputKwh) * degradCostPerKwh;
   const arbCost    = acThroughputKwh * arbitrageCostPerKwh;
   return gridCost + degradCost + arbCost;
@@ -254,8 +260,17 @@ function deficitPenaltyPerKwh(priceFc, feedInFc, chargeCurve, degradCost, arbCos
   return 2.0 * worstCost + 0.10;
 }
 
+/** Terminal price with a storage tax credit (mirrors optimizer.credited_terminal_price). */
+function creditedTerminalPrice(terminalPrice, exportCreditPerKwh, cfg, degradCost, arbCostPerKwh) {
+  if (!(exportCreditPerKwh > 0)) return terminalPrice;
+  const dischargeEff = representativeEfficiency(cfg.dischargeCurve, cfg.maxDischargeKw);
+  return Math.max(terminalPrice,
+    dischargeEff * (terminalPrice + exportCreditPerKwh) - degradCost - arbCostPerKwh);
+}
+
 function runDP(cfg, currentSocKwh, priceFc, feedInFc, pvFc, consumFc,
-               stepDurations, degradCost, minPriceSpread, pvDcFc, chargeEffCurveOverride, dischargeEffCurveOverride) {
+               stepDurations, degradCost, minPriceSpread, pvDcFc, chargeEffCurveOverride, dischargeEffCurveOverride,
+               exportCreditFc = null) {
 
   // Overrides apply to SoC TRANSITIONS only; the cost model always uses the
   // nominal curves (mirrors optimizer.py).
@@ -320,6 +335,9 @@ function runDP(cfg, currentSocKwh, priceFc, feedInFc, pvFc, consumFc,
   } else {
     terminalPrice = 0;
   }
+  if (exportCreditFc) {
+    terminalPrice = creditedTerminalPrice(terminalPrice, exportCreditFc[nSteps], cfg, degradCost, arbCostPerKwh);
+  }
 
   const V      = [];
   const policy = [];
@@ -377,6 +395,7 @@ function runDP(cfg, currentSocKwh, priceFc, feedInFc, pvFc, consumFc,
     const stepH     = stepDurations[t];
     const gridPrice = priceFc[t];
     const feedIn    = t < feedInFc.length ? feedInFc[t] : gridPrice;
+    const exportCredit = exportCreditFc ? exportCreditFc[t] : 0;
     const pvW       = t < pvFc.length    ? pvFc[t]    * 1000  : 0;
     const pvDcW     = t < pvDcFc.length  ? pvDcFc[t]  * 1000  : 0;
     const consumW   = t < consumFc.length ? consumFc[t] * 1000 : 0;
@@ -427,7 +446,7 @@ function runDP(cfg, currentSocKwh, priceFc, feedInFc, pvFc, consumFc,
           stepH, socWh, actionW, gridPrice, feedIn,
           pvW, consumW, costChargeCurve, costDischargeCurve, degradCost,
           cfg.pvDcCoupled, pvDcW, cfg.pvDcEfficiency, cfg.maxGridPowerKw, maxSocWh,
-          costChargeEff.get(actionW), costDischargeEff.get(actionW), arbCostPerKwh, cfg.maxChargeKw
+          costChargeEff.get(actionW), costDischargeEff.get(actionW), arbCostPerKwh, cfg.maxChargeKw, exportCredit
         );
         const totalCost = stepCost + Vnext[newSocIdx];
         if (totalCost < bestCost) {
@@ -444,7 +463,7 @@ function runDP(cfg, currentSocKwh, priceFc, feedInFc, pvFc, consumFc,
             stepH, socWh, -drainW, gridPrice, feedIn,
             pvW, consumW, costChargeCurve, costDischargeCurve, degradCost,
             cfg.pvDcCoupled, pvDcW, cfg.pvDcEfficiency, cfg.maxGridPowerKw, maxSocWh,
-            null, null, arbCostPerKwh, cfg.maxChargeKw
+            null, null, arbCostPerKwh, cfg.maxChargeKw, exportCredit
           );
           const totalCost = stepCost + Vnext[minSocIdx];
           if (totalCost < bestCost) { bestCost = totalCost; bestAction = -drainW; }
@@ -457,7 +476,7 @@ function runDP(cfg, currentSocKwh, priceFc, feedInFc, pvFc, consumFc,
             stepH, socWh, fillW, gridPrice, feedIn,
             pvW, consumW, costChargeCurve, costDischargeCurve, degradCost,
             cfg.pvDcCoupled, pvDcW, cfg.pvDcEfficiency, cfg.maxGridPowerKw, maxSocWh,
-            null, null, arbCostPerKwh, cfg.maxChargeKw
+            null, null, arbCostPerKwh, cfg.maxChargeKw, exportCredit
           );
           const totalCost = stepCost + Vnext[nSocStates - 1];
           if (totalCost < bestCost) { bestCost = totalCost; bestAction = fillW; }
@@ -475,7 +494,7 @@ function runDP(cfg, currentSocKwh, priceFc, feedInFc, pvFc, consumFc,
 function forwardPass(dpResult, cfg, currentSocKwh, pvDcFc, inputs, chargeEffCurveOverride, dischargeEffCurveOverride) {
   const { V, socStates, stepDurations, minSocWh, maxSocWh, nSteps, powerStepW,
           minPriceSpread, minSocIdx = 0 } = dpResult;
-  const { priceFc, feedInFc, pvFc, consumFc, degradCost } = inputs;
+  const { priceFc, feedInFc, pvFc, consumFc, degradCost, exportCreditFc = null } = inputs;
   // Overrides apply to SoC TRANSITIONS only; costs use the nominal curves
   // (mirrors optimizer.py).
   const chargeCurve    = chargeEffCurveOverride    ?? cfg.chargeCurve;
@@ -512,6 +531,7 @@ function forwardPass(dpResult, cfg, currentSocKwh, pvDcFc, inputs, chargeEffCurv
     const stepH      = stepDurations[t];
     const gridPrice  = priceFc[t] ?? 0;
     const feedIn     = feedInFc && t < feedInFc.length ? feedInFc[t] : gridPrice;
+    const exportCredit = exportCreditFc ? exportCreditFc[t] : 0;
     const pvW        = pvFc  && t < pvFc.length  ? pvFc[t]  * 1000 : 0;
     const pvDcW      = pvDcFc && t < pvDcFc.length ? pvDcFc[t] * 1000 : 0;
     const consumW    = consumFc && t < consumFc.length ? consumFc[t] * 1000 : 0;
@@ -562,7 +582,7 @@ function forwardPass(dpResult, cfg, currentSocKwh, pvDcFc, inputs, chargeEffCurv
         stepH, curSocWh, actionW, gridPrice, feedIn,
         pvW, consumW, costChargeCurve, costDischargeCurve, degradCost,
         cfg.pvDcCoupled, pvDcW, cfg.pvDcEfficiency, cfg.maxGridPowerKw, maxSocWh,
-        costChargeEff.get(actionW), costDischargeEff.get(actionW), arbCostPerKwh, cfg.maxChargeKw
+        costChargeEff.get(actionW), costDischargeEff.get(actionW), arbCostPerKwh, cfg.maxChargeKw, exportCredit
       );
       const totalCost = stepCost + V[t + 1][newSocIdx];
       if (totalCost < bestCost) { bestCost = totalCost; bestAction = actionW; bestNewSoc = newSocWh; }
@@ -576,7 +596,7 @@ function forwardPass(dpResult, cfg, currentSocKwh, pvDcFc, inputs, chargeEffCurv
           stepH, curSocWh, -drainW, gridPrice, feedIn,
           pvW, consumW, costChargeCurve, costDischargeCurve, degradCost,
           cfg.pvDcCoupled, pvDcW, cfg.pvDcEfficiency, cfg.maxGridPowerKw, maxSocWh,
-          null, null, arbCostPerKwh, cfg.maxChargeKw
+          null, null, arbCostPerKwh, cfg.maxChargeKw, exportCredit
         );
         const totalCost = stepCost + V[t + 1][minSocIdx];
         if (totalCost < bestCost) { bestCost = totalCost; bestAction = -drainW; bestNewSoc = minSocWh; }
@@ -589,7 +609,7 @@ function forwardPass(dpResult, cfg, currentSocKwh, pvDcFc, inputs, chargeEffCurv
           stepH, curSocWh, fillW, gridPrice, feedIn,
           pvW, consumW, costChargeCurve, costDischargeCurve, degradCost,
           cfg.pvDcCoupled, pvDcW, cfg.pvDcEfficiency, cfg.maxGridPowerKw, maxSocWh,
-          null, null, arbCostPerKwh, cfg.maxChargeKw
+          null, null, arbCostPerKwh, cfg.maxChargeKw, exportCredit
         );
         const totalCost = stepCost + V[t + 1][nSocStates - 1];
         if (totalCost < bestCost) { bestCost = totalCost; bestAction = fillW; bestNewSoc = maxSocWh; }
@@ -662,7 +682,8 @@ function rebuildSoc(powerKw, modes, cfg, currentSocKwh, stepDurations, pvDcFc, c
  * Mirrors Python _filter_oscillations.
  */
 function filterOscillations(powerKw, modes, cfg, priceFc, feedInFc, pvFc,
-    consumFc, stepDurations, degradCost, minPriceSpread, pvDcFc, chargeEffCurveOverride, dischargeEffCurveOverride) {
+    consumFc, stepDurations, degradCost, minPriceSpread, pvDcFc, chargeEffCurveOverride, dischargeEffCurveOverride,
+    exportCreditFc = null) {
   if (!powerKw.length) return { powerKw, modes };
 
   const { minSocKwh, maxSocKwh, pvDcCoupled, pvDcEfficiency, maxDischargeKw } = cfg;
@@ -706,7 +727,8 @@ function filterOscillations(powerKw, modes, cfg, priceFc, feedInFc, pvFc,
     const toExport = Math.max(0, disPowKw - toSelf);
     const total   = toSelf + toExport;
     if (total <= 0) return priceFc[i];
-    return (toSelf * priceFc[i] + toExport * feedInFc[i]) / total;
+    const exportPrice = feedInFc[i] + (exportCreditFc ? exportCreditFc[i] : 0);
+    return (toSelf * priceFc[i] + toExport * exportPrice) / total;
   }
 
   let changed = true;
@@ -847,7 +869,8 @@ function computeBaselineCost(inputs, cfg) {
  * Mirrors Python _calculate_schedule_total_cost.
  */
 function computeScheduleCost(powerKw, socKwh, inputs, cfg, terminalPrice) {
-  const { priceFc, feedInFc, pvFc, consumFc, stepDurations, degradCost, pvDcFc } = inputs;
+  const { priceFc, feedInFc, pvFc, consumFc, stepDurations, degradCost, pvDcFc,
+          exportCreditFc = null } = inputs;
   let total = 0;
   const maxSocWhC = cfg.maxSocKwh * 1000;
   for (let t = 0; t < powerKw.length; t++) {
@@ -860,7 +883,7 @@ function computeScheduleCost(powerKw, socKwh, inputs, cfg, terminalPrice) {
       stepH, socKwh[t] * 1000, -powerKw[t] * 1000,
       priceFc[t], feedIn, pvW, consumW,
       cfg.chargeCurve, cfg.dischargeCurve, degradCost, cfg.pvDcCoupled, pvDcW, cfg.pvDcEfficiency, cfg.maxGridPowerKw, maxSocWhC,
-      null, null, 0, cfg.maxChargeKw
+      null, null, 0, cfg.maxChargeKw, exportCreditFc ? exportCreditFc[t] : 0
     );
   }
   // Terminal value: stored energy relative to min SoC at end of horizon is
@@ -884,7 +907,7 @@ function computeTotalCost(powerKw, socKwh, inputs, cfg) {
 function runOptimizer(cfg, currentSocKwh, inputs) {
   const { priceFc, feedInFc, pvFc, consumFc, stepDurations, degradCost,
           minPriceSpread, pvDcFc, chargeEffCorrection,
-          dischargeEffCorrection } = inputs;
+          dischargeEffCorrection, exportCreditFc = null } = inputs;
   let chargeEffCurveOverride = null;
   if (chargeEffCorrection != null && chargeEffCorrection < 0.995) {
     chargeEffCurveOverride = cfg.chargeCurve.map(([p, e]) => [p, Math.min(1.0, e * chargeEffCorrection)]);
@@ -899,7 +922,7 @@ function runOptimizer(cfg, currentSocKwh, inputs) {
   }
 
   const dp = runDP(cfg, currentSocKwh, priceFc, feedInFc, pvFc, consumFc,
-                   stepDurations, degradCost, minPriceSpread, pvDcFc, chargeEffCurveOverride, dischargeEffCurveOverride);
+                   stepDurations, degradCost, minPriceSpread, pvDcFc, chargeEffCurveOverride, dischargeEffCurveOverride, exportCreditFc);
   let { powerKw, modes } = forwardPass(dp, cfg, currentSocKwh, pvDcFc, inputs, chargeEffCurveOverride, dischargeEffCurveOverride);
 
   // Post-processing filters (matching optimizer.py)
@@ -913,7 +936,8 @@ function runOptimizer(cfg, currentSocKwh, inputs) {
 
   const oscResult = filterOscillations(
     powerKw, modes, cfg, priceFc, feedInFc || priceFc, pvFc, consumFc,
-    dp.stepDurations, degradCost, minPriceSpread ?? 0.05, pvDcFc, chargeEffCurveOverride, dischargeEffCurveOverride
+    dp.stepDurations, degradCost, minPriceSpread ?? 0.05, pvDcFc, chargeEffCurveOverride, dischargeEffCurveOverride,
+    exportCreditFc
   );
   // Accept the filter only when it does not cost money. The arbitrage hurdle
   // now lives inside the DP objective, so the DP already returns the optimum

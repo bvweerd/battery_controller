@@ -771,6 +771,15 @@ class TestBatteryDailySavingsSensor:
         attrs = self._sensor(data).extra_state_attributes
         assert attrs["baseline_cost"] == 1.0
         assert attrs["optimized_cost"] == 0.5
+        assert "storage_tax_credit" not in attrs
+
+    def test_storage_tax_attributes_only_when_enabled(self):
+        result = MagicMock(storage_tax_credit_eur=0.2134)
+        attrs = self._sensor(
+            {"grid_energy_share": 0.25, "optimization_result": result}
+        ).extra_state_attributes
+        assert attrs["storage_tax_credit"] == 0.213
+        assert attrs["grid_energy_share"] == 0.25
 
 
 # ---------------------------------------------------------------------------
@@ -799,6 +808,17 @@ class TestBatteryShadowPriceSensor:
             0.20 / 0.9, abs=1e-4
         )
         assert attrs["charge_threshold_eur_kwh"] < attrs["discharge_threshold_eur_kwh"]
+
+    def test_storage_tax_credit_lowers_the_sell_threshold(self):
+        coord = _make_opt_coord(
+            {"shadow_price_eur_kwh": 0.20, "current_export_credit": 0.05}
+        )
+        coord.battery_config.round_trip_efficiency = 0.81
+        sensor = BatteryShadowPriceSensor(coord, _make_device(), _make_entry())
+        attrs = sensor.extra_state_attributes
+        assert attrs["discharge_threshold_eur_kwh"] == pytest.approx(
+            0.20 / 0.9 - 0.05, abs=1e-4
+        )
 
 
 # ---------------------------------------------------------------------------

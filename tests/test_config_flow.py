@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1387,3 +1388,39 @@ async def test_abandoned_setup_does_not_block_a_new_one(hass: HomeAssistant) -> 
             DOMAIN, context={"source": "user"}
         )
         assert result["type"] == "form"
+
+
+# ---------------------------------------------------------------------------
+# Storage tax credit
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("section", "credit", "start"),
+    [
+        (None, 0.0, "2027-01-01"),
+        ({"storage_tax_credit": 0.1065}, 0.1065, "2027-01-01"),
+        ({"storage_tax_start": "2026-03-01"}, 0.0, "2027-01-01"),
+        ({"storage_tax_start": "2027-07-01"}, 0.0, "2027-07-01"),
+    ],
+)
+async def test_storage_tax_options(
+    hass: HomeAssistant,
+    v4_config_entry: config_entries.ConfigEntry,
+    mock_api_connection: Any,
+    section: dict | None,
+    credit: float,
+    start: str,
+) -> None:
+    """Off by default for an existing entry, and never before 2027."""
+    assert "storage_tax_credit" not in v4_config_entry.data
+    result = await hass.config_entries.options.async_init(v4_config_entry.entry_id)
+    user_input: dict = {"sensors": {"price_sensor": "sensor.price"}}
+    if section is not None:
+        user_input["storage_tax"] = section
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert v4_config_entry.options["storage_tax_credit"] == credit
+    assert v4_config_entry.options["storage_tax_start"] == start

@@ -242,6 +242,80 @@ CASES = [
             "min_price_spread": 0.05,
         },
     },
+    {
+        "name": "below_min_soc_refill",
+        "description": "Start below min SoC (#215): DP refills to min SoC in the "
+        "cheapest hours instead of idling.",
+        "config": {
+            "capacity_kwh": 10.0,
+            "min_soc_percent": 10.0,
+            "max_soc_percent": 90.0,
+            "max_charge_power_kw": 2.0,
+            "max_discharge_power_kw": 2.0,
+            "charge_curve": [[0.0, 0.9487], [2.0, 0.9487]],
+            "discharge_curve": [[0.0, 0.9487], [2.0, 0.9487]],
+            "pv_dc_coupled": False,
+            "pv_dc_efficiency": 0.97,
+            "max_grid_power_kw": 0.0,
+        },
+        "inputs": {
+            "soc_kwh": 0.3,
+            "prices": [0.3, 0.3, 0.12, 0.12, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3],
+            "feed_in": [
+                0.07,
+                0.07,
+                0.07,
+                0.07,
+                0.07,
+                0.07,
+                0.07,
+                0.07,
+                0.07,
+                0.07,
+                0.07,
+                0.07,
+            ],
+            "pv": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            "consumption": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+            "pv_dc": None,
+            "step_hours": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+            "degradation_cost_per_kwh": 0.01,
+            "min_price_spread": 0.05,
+        },
+    },
+    {
+        "name": "storage_tax_credit",
+        "description": (
+            "Prices whose spread does not pay for a cycle, plus a storage tax "
+            "credit that does. The PV at the peak makes part of the export "
+            "solar energy, which must not earn the credit, and the last value "
+            "raises the terminal price."
+        ),
+        "config": {
+            "capacity_kwh": 20.0,
+            "min_soc_percent": 10.0,
+            "max_soc_percent": 90.0,
+            "max_charge_power_kw": 2.0,
+            "max_discharge_power_kw": 2.0,
+            "charge_curve": [[0.0, 0.95], [2.0, 0.92]],
+            "discharge_curve": [[0.0, 0.95], [2.0, 0.92]],
+            "pv_dc_coupled": False,
+            "pv_dc_efficiency": 0.97,
+            "max_grid_power_kw": 0.0,
+        },
+        "inputs": {
+            "soc_kwh": 8.0,
+            "prices": [0.20, 0.20, 0.20, 0.36, 0.36, 0.36],
+            "feed_in": [0.08, 0.08, 0.08, 0.24, 0.24, 0.24],
+            "pv": [0.0, 0.0, 0.0, 1.5, 1.5, 0.0],
+            "consumption": [0.5] * 6,
+            "pv_dc": None,
+            "step_hours": [1.0] * 6,
+            "degradation_cost_per_kwh": 0.02,
+            "min_price_spread": 0.05,
+            "export_credit": [0.05, 0.06, 0.07, 0.10, 0.10, 0.10, 0.10],
+        },
+    },
 ]
 
 
@@ -271,6 +345,7 @@ def run_integration(case):
         degradation_cost_per_kwh=inp["degradation_cost_per_kwh"],
         min_price_spread=inp["min_price_spread"],
         pv_dc_forecast=inp["pv_dc"],
+        export_credit_forecast=inp.get("export_credit"),
     )
 
 
@@ -320,6 +395,7 @@ def run_sim(case):
         inp["degradation_cost_per_kwh"],
         inp["min_price_spread"],
         pv_dc,
+        export_credit_forecast=inp.get("export_credit"),
     )
     power, modes, soc = sim.forward_pass(
         V,
@@ -338,6 +414,7 @@ def run_sim(case):
         inp["degradation_cost_per_kwh"],
         power_step_w,
         arbitrage_cost_per_kwh=max(0.0, inp["min_price_spread"]) / 2.0,
+        export_credit_forecast=inp.get("export_credit"),
     )
     return power, soc
 

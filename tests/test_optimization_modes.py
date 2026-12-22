@@ -925,3 +925,35 @@ def test_hybrid_discharge_for_export_still_uses_the_feed_in_price(hass):
     )
 
     assert mode != ACTION_DISCHARGING
+
+
+@pytest.mark.parametrize("credit", [0.0, 0.1])
+def test_hybrid_export_of_grid_energy_counts_the_storage_tax_credit(hass, credit):
+    """The credit comes on top of the export value, without being the price."""
+    coord = _make_coordinator(hass)
+    coord._control_mode = MODE_HYBRID
+    result = _discharge_result(-1.0, shadow=0.15)
+    result.export_credit_forecast = [credit, credit]
+
+    mode, _power = coord._resolve_effective_mode(
+        result,
+        current_grid=0.0,
+        resampled_feed_in=[0.10],
+        hybrid_deadband_w=50.0,
+        battery_power_w=0.0,
+        current_price=0.35,
+    )
+
+    assert (mode == ACTION_DISCHARGING) is (credit > 0)
+
+
+@pytest.mark.parametrize("solar_value", [None, 0.08])
+def test_solar_surplus_is_not_captured_for_the_storage_tax_credit(hass, solar_value):
+    """Stored solar energy never earns the credit, so it is valued without it."""
+    result = _discharge_result(-1.0, shadow=0.20)
+    result.solar_shadow_price_eur_kwh = solar_value
+    assert result.surplus_value_eur_kwh == (solar_value or 0.20)
+
+    coord = _make_coordinator(hass)
+    captured = coord._should_capture_surplus(result.surplus_value_eur_kwh, 0.10, 1.0)
+    assert captured is (solar_value is None)

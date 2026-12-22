@@ -94,6 +94,31 @@ The battery counters are set in each [battery subentry](#battery-subentry).
 | Zero-grid update interval | 10 s | 1–300 | How often the loop corrects. Not shorter than your battery takes to respond |
 | Max grid connection power | 0 kW | 0–1000 | Import and export limit, 0 = unlimited. See [grid connection cap](inverter-control.md#grid-connection-cap) |
 
+### Storage tax credit
+
+Dutch contracts only, off by default. From 1 January 2027 a supplier may leave out the
+energy tax on energy that came from the grid, was stored in your battery and is fed back.
+
+!!! warning "Your supplier decides"
+    Ask your supplier whether it takes part and whether your battery qualifies: control by a
+    third party can rule that out. Leave the credit at 0 until you know. The amounts shown
+    are an estimate, not what appears on your bill.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| Credit per kWh | €0/kWh (off) | What the supplier leaves out or pays per kWh. The energy tax for 2027 is about €0.088, or €0.106 with VAT |
+| Start date | 2027-01-01 | First day it applies. An earlier date counts as 1 January 2027 |
+
+- **Solar energy gets no credit**, and the credit is never part of the feed-in price.
+- It needs a **grid import power sensor** and a **power sensor for every battery**, to follow where
+  the stored energy came from. Without them the credit stays off and a repair issue says so.
+- The battery only cycles more when the credit covers the losses, the wear and your
+  **Minimum Price Spread**. See [the algorithm](algorithm.md#13-storage-tax-credit).
+- Planning takes up to three times as long.
+
+If you also use the Dynamic Energy Contract Calculator, enter the same amount there. That
+integration estimates what you received; this one only uses the amount to plan.
+
 ---
 
 ## Battery subentry
