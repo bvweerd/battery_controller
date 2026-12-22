@@ -57,13 +57,10 @@ jobs:
           fi
           echo "from_tag=$FROM_TAG" >> "$GITHUB_OUTPUT"
 
-      # Load-bearing, despite .bumpversion.toml also listing manifest.json.
-      # Releases are cut by creating the tag in the GitHub UI, not through the
-      # Bump Version workflow, so the committed manifest.json still carries the
-      # previous version. Stamping it here is what makes the published ZIP —
-      # and therefore what HACS installs — report the version being released.
-      # The repository copy is intentionally left alone; only the artifact is
-      # stamped.
+      # Load-bearing: the release tag is the only source of the version. The
+      # version in the committed manifest.json is a placeholder that nothing
+      # updates. Stamping it here is what makes the published ZIP — and
+      # therefore what users install — report the version being released.
       - name: Stamp the released version into manifest.json
         env:
           VERSION: ${{ steps.version.outputs.version }}
