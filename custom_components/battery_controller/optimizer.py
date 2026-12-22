@@ -7,11 +7,6 @@ import math
 from dataclasses import dataclass
 
 from .battery_model import BatteryConfig
-from .efficiency_curve import (
-    EfficiencyCurve,
-    interpolate_efficiency,
-    representative_efficiency,
-)
 from .const import (
     ACTION_CHARGING,
     ACTION_DISCHARGING,
@@ -22,6 +17,11 @@ from .const import (
     POWER_IDLE_THRESHOLD_KW,
     POWER_STEP_W,
     SOC_RESOLUTION_WH,
+)
+from .efficiency_curve import (
+    EfficiencyCurve,
+    interpolate_efficiency,
+    representative_efficiency,
 )
 
 _LOGGER = logging.getLogger(__name__)

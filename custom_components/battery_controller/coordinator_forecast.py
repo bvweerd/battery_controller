@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import logging
 from bisect import bisect_left, bisect_right
-from datetime import datetime, timedelta
-from collections.abc import Iterable
-from typing import Any
-
 from collections import deque
+from collections.abc import Iterable
+from datetime import datetime, timedelta
+from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir, storage

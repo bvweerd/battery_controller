@@ -8,12 +8,9 @@ paths:
 
 ## Formatter
 - `ruff-format` (via pre-commit) — line length 88
-- `isort` profile: multi_line_output=3, trailing comma, parentheses, line_length=88
-- Known first-party: `custom_components`, `tests`
 
 ## Linter
 - `ruff` with `--fix` (via pre-commit)
-- `flake8` max-line-length=88; ignores: E501, W503, E203, D202, W504
 
 ## Type checking
 - `mypy` targeting Python 3.14 (matches the lint job and Home Assistant's floor)

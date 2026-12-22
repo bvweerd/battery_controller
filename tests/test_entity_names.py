@@ -14,8 +14,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.battery_controller import binary_sensor, number, select
-from custom_components.battery_controller import sensor, switch
+from custom_components.battery_controller import (
+    binary_sensor,
+    number,
+    select,
+    sensor,
+    switch,
+)
 from custom_components.battery_controller.const import (
     BATTERY_SUBENTRY_TYPE,
     CONF_BATTERY_SOC_SENSOR,

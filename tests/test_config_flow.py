@@ -6,20 +6,21 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant import config_entries, setup
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
+from custom_components.battery_controller.config_flow import (
+    _battery_subentry_title,
+    _extract_main_data,
+    _pv_subentry_title,
+    _validate_pv_subentry,
+)
 from custom_components.battery_controller.const import (
     BATTERY_SUBENTRY_TYPE,
     DOMAIN,
     PV_SUBENTRY_TYPE,
 )
-from custom_components.battery_controller.config_flow import _battery_subentry_title
-from custom_components.battery_controller.config_flow import _extract_main_data
-from custom_components.battery_controller.config_flow import _pv_subentry_title
-from custom_components.battery_controller.config_flow import _validate_pv_subentry
-from homeassistant.config_entries import ConfigSubentry
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -1241,8 +1242,10 @@ def test_entity_managed_options_covers_every_persisting_entity() -> None:
     list, so adding an entity without updating the tuple fails here instead of
     in someone's installation.
     """
-    from custom_components.battery_controller import number as number_platform
-    from custom_components.battery_controller import select as select_platform
+    from custom_components.battery_controller import (
+        number as number_platform,
+        select as select_platform,
+    )
     from custom_components.battery_controller.const import ENTITY_MANAGED_OPTIONS
 
     persisted = {

@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-
 from custom_components.battery_controller.const import (
     CONF_BATTERY_ENERGY_CHARGED_SENSOR,
     CONF_PV_MEASURED_PRODUCTION_SENSOR,
@@ -1341,7 +1340,7 @@ async def test_pv_calibration_learns_an_energy_weighted_gain(hass):
     meter = 100.0
 
     # Enough quarter-hours to clear the floor, each delivering 80 % of forecast.
-    for i in range(PV_CALIBRATION_MIN_SAMPLES + 10):
+    for _ in range(PV_CALIBRATION_MIN_SAMPLES + 10):
         forecast_kw = 2.0  # 50 % of the 4 kWp rating: inside the sampling band
         coord._pv_cal_snapshot = {
             "taken_at": now,
@@ -1754,7 +1753,7 @@ async def test_pv_band_calibration_learns_per_band(hass):
     meter = 100.0
 
     # Feed samples with elevation_deg in band 1 (10–20°), delivering 70% of forecast.
-    for i in range(10):
+    for _ in range(10):
         forecast_kw = 2.0
         coord._pv_cal_snapshot = {
             "taken_at": now,

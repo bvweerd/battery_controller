@@ -37,7 +37,9 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Bump version
-        run: bump-my-version bump ${{ inputs.bump }}
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: bump-my-version bump "$BUMP"
 
       - name: Push commit and tag
         run: |
@@ -48,4 +50,4 @@ jobs:
         run: |
           NEW_TAG=$(git describe --tags --abbrev=0)
           echo "Version bumped to $NEW_TAG"
-          echo "### Version bumped to $NEW_TAG" >> $GITHUB_STEP_SUMMARY
+          echo "### Version bumped to $NEW_TAG" >> "$GITHUB_STEP_SUMMARY"

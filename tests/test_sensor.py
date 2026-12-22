@@ -7,19 +7,22 @@ per-array device logic, and the platform setup all live here.
 from __future__ import annotations
 
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
-
-from homeassistant.components.sensor import SensorEntity
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.entity import DeviceInfo, EntityCategory
+from homeassistant.util import dt as dt_util
 
 from custom_components.battery_controller.__init__ import BatteryControllerData
 from custom_components.battery_controller.const import (
     ACTION_CHARGING,
     ACTION_DISCHARGING,
     ACTION_IDLE,
+    BATTERY_SUBENTRY_TYPE,
     DOMAIN,
+    PV_SUBENTRY_TYPE,
 )
 from custom_components.battery_controller.sensor import (
     BatteryControlModeSensor,
@@ -46,16 +49,8 @@ from custom_components.battery_controller.sensor import (
     PVForecastSensor,
     SolarIrradianceSensor,
     WindSpeedSensor,
+    async_setup_entry,
 )
-from custom_components.battery_controller.const import BATTERY_SUBENTRY_TYPE
-from custom_components.battery_controller.const import PV_SUBENTRY_TYPE
-from custom_components.battery_controller.sensor import async_setup_entry
-from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.entity import EntityCategory
-from homeassistant.util import dt as dt_util
-from unittest.mock import patch
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1557,7 +1552,7 @@ def test_pv_array_calibration_is_scoped_to_its_own_array():
     coord = _make_pv_calibration_coord()
     sensor = PVArrayCalibrationSensor(coord, _make_device(), _make_entry(), "pv_east")
 
-    sensor.native_value
+    _ = sensor.native_value
 
     coord.pv_correction.assert_called_with("pv_east")
 

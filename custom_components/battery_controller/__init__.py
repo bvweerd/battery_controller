@@ -12,8 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 
 # Home Assistant looks up async_migrate_entry on the integration package
@@ -24,22 +23,22 @@ from .const import (
     BATTERY_SUBENTRY_TYPE,
     CONF_CAPACITY_KWH,
     CONF_CHARGE_EFFICIENCY_CURVE,
+    CONF_CONTROL_MODE,
+    CONF_DEGRADATION_COST_PER_CYCLE,
     CONF_DISCHARGE_EFFICIENCY_CURVE,
     CONF_HIGH_SOC_CHARGE_THRESHOLD_PCT,
     CONF_HIGH_SOC_MAX_CHARGE_KW,
     CONF_LOW_SOC_DISCHARGE_THRESHOLD_PCT,
     CONF_LOW_SOC_MAX_DISCHARGE_KW,
-    CONF_MAX_SOC_PERCENT,
-    CONF_MIN_SOC_PERCENT,
-    CONF_PV_DC_EFFICIENCY,
-    CONF_CONTROL_MODE,
-    CONF_DEGRADATION_COST_PER_CYCLE,
     CONF_MANUAL_POWER_SETPOINT_W,
     CONF_MAX_CHARGE_POWER_KW,
     CONF_MAX_DISCHARGE_POWER_KW,
+    CONF_MAX_SOC_PERCENT,
     CONF_MIN_PRICE_SPREAD,
+    CONF_MIN_SOC_PERCENT,
     CONF_NAME,
     CONF_PV_DC_COUPLED,
+    CONF_PV_DC_EFFICIENCY,
     CONF_PV_DC_PEAK_POWER_KWP,
     CONF_ZERO_GRID_DEADBAND_W,
     DEFAULT_MAX_CHARGE_POWER_KW,

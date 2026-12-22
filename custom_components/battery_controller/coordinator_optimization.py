@@ -8,7 +8,7 @@ from collections import deque
 from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.core import HomeAssistant, Event, EventStateChangedData, callback
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir, storage
 from homeassistant.helpers.event import (
     async_track_point_in_time,
@@ -20,6 +20,57 @@ from homeassistant.util import dt as dt_util
 
 from .battery_dispatch import BatteryDispatcher
 from .battery_model import BatteryConfig, BatteryState, aggregate_battery_configs
+from .const import (
+    ACTION_CHARGING,
+    ACTION_DISCHARGING,
+    ACTION_IDLE,
+    BATTERY_MODE_THRESHOLD_W,
+    BATTERY_POWER_CHANGE_THRESHOLD_KW,
+    CONF_BATTERY_ENERGY_CHARGED_SENSOR,
+    CONF_BATTERY_ENERGY_DISCHARGED_SENSOR,
+    CONF_BATTERY_POWER_SENSOR,
+    CONF_BATTERY_SOC_SENSOR,
+    CONF_CONTROL_MODE,
+    CONF_DEGRADATION_COST_PER_CYCLE,
+    CONF_FEED_IN_PRICE_SENSOR,
+    CONF_FIXED_FEED_IN_PRICE,
+    CONF_MANUAL_POWER_SETPOINT_W,
+    CONF_MAX_GRID_POWER_KW,
+    CONF_MIN_PRICE_SPREAD,
+    CONF_NAME,
+    CONF_POWER_CONSUMPTION_SENSORS,
+    CONF_POWER_PRODUCTION_SENSORS,
+    CONF_PRICE_SENSOR,
+    CONF_PV_DC_COUPLED,
+    CONF_PV_DC_PEAK_POWER_KWP,
+    CONF_TIME_STEP_MINUTES,
+    CONF_ZERO_GRID_DEADBAND_W,
+    CONF_ZERO_GRID_ENABLED,
+    DC_TO_AC_INVERTER_EFFICIENCY,
+    DEFAULT_CONTROL_MODE,
+    DEFAULT_DEGRADATION_COST_PER_CYCLE,
+    DEFAULT_FIXED_FEED_IN_PRICE,
+    DEFAULT_MANUAL_POWER_SETPOINT_W,
+    DEFAULT_MAX_GRID_POWER_KW,
+    DEFAULT_MIN_PRICE_SPREAD,
+    DEFAULT_TIME_STEP_MINUTES,
+    DEFAULT_ZERO_GRID_DEADBAND_W,
+    DEFAULT_ZERO_GRID_ENABLED,
+    DOMAIN,
+    GRID_READING_ALIVE_W,
+    MODE_FOLLOW_SCHEDULE,
+    MODE_HYBRID,
+    MODE_HYBRID_PLUS,
+    MODE_MANUAL,
+    MODE_ZERO_GRID,
+    PRICE_CHANGE_REOPTIMIZE_ABS_EUR,
+    PRICE_CHANGE_REOPTIMIZE_THRESHOLD,
+    SETPOINT_STABLE_THRESHOLD_KW,
+    STALE_SENSOR_MIN_LIMIT_S,
+    STALE_SENSOR_MULTIPLIER,
+)
+from .coordinator_forecast import ForecastCoordinator
+from .coordinator_weather import WeatherDataCoordinator
 from .efficiency_calibration import (
     CALIBRATION_APPLY_THRESHOLD,
     CALIBRATION_DC_COUPLED,
@@ -44,69 +95,18 @@ from .efficiency_calibration import (
     min_planned_delta_kwh,
 )
 from .efficiency_curve import interpolate_efficiency
-from .const import (
-    DOMAIN,
-    ACTION_CHARGING,
-    ACTION_DISCHARGING,
-    ACTION_IDLE,
-    DC_TO_AC_INVERTER_EFFICIENCY,
-    CONF_BATTERY_ENERGY_CHARGED_SENSOR,
-    CONF_BATTERY_ENERGY_DISCHARGED_SENSOR,
-    CONF_BATTERY_SOC_SENSOR,
-    CONF_BATTERY_POWER_SENSOR,
-    CONF_CONTROL_MODE,
-    CONF_DEGRADATION_COST_PER_CYCLE,
-    CONF_FEED_IN_PRICE_SENSOR,
-    CONF_FIXED_FEED_IN_PRICE,
-    CONF_MANUAL_POWER_SETPOINT_W,
-    CONF_MIN_PRICE_SPREAD,
-    CONF_NAME,
-    CONF_TIME_STEP_MINUTES,
-    DEFAULT_TIME_STEP_MINUTES,
-    CONF_POWER_CONSUMPTION_SENSORS,
-    CONF_POWER_PRODUCTION_SENSORS,
-    CONF_PRICE_SENSOR,
-    DEFAULT_CONTROL_MODE,
-    DEFAULT_DEGRADATION_COST_PER_CYCLE,
-    DEFAULT_FIXED_FEED_IN_PRICE,
-    DEFAULT_MANUAL_POWER_SETPOINT_W,
-    DEFAULT_MIN_PRICE_SPREAD,
-    CONF_MAX_GRID_POWER_KW,
-    DEFAULT_MAX_GRID_POWER_KW,
-    CONF_PV_DC_COUPLED,
-    CONF_PV_DC_PEAK_POWER_KWP,
-    CONF_ZERO_GRID_DEADBAND_W,
-    CONF_ZERO_GRID_ENABLED,
-    DEFAULT_ZERO_GRID_DEADBAND_W,
-    DEFAULT_ZERO_GRID_ENABLED,
-    MODE_FOLLOW_SCHEDULE,
-    MODE_HYBRID,
-    MODE_HYBRID_PLUS,
-    MODE_MANUAL,
-    MODE_ZERO_GRID,
-    PRICE_CHANGE_REOPTIMIZE_ABS_EUR,
-    PRICE_CHANGE_REOPTIMIZE_THRESHOLD,
-    GRID_READING_ALIVE_W,
-    STALE_SENSOR_MIN_LIMIT_S,
-    STALE_SENSOR_MULTIPLIER,
-    BATTERY_MODE_THRESHOLD_W,
-    SETPOINT_STABLE_THRESHOLD_KW,
-    BATTERY_POWER_CHANGE_THRESHOLD_KW,
-)
-from .coordinator_forecast import ForecastCoordinator
-from .coordinator_weather import WeatherDataCoordinator
 from .forecast_models import PriceForecastModel
 from .helpers import (
     battery_energy_sensor_ids,
-    synthesize_timestamps,
     compute_step_durations_hours,
     extract_price_forecast_with_timestamps,
     get_sensor_value,
     resample_to_steps,
     state_has_value,
+    synthesize_timestamps,
     usable_state,
 )
-from .optimizer import optimize_battery_schedule, OptimizationResult
+from .optimizer import OptimizationResult, optimize_battery_schedule
 from .zero_grid_controller import create_zero_grid_controller
 
 _LOGGER = logging.getLogger(__name__)
