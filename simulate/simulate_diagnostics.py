@@ -68,6 +68,7 @@ def _representative_efficiency(curve: EfficiencyCurve, max_power_kw: float) -> f
 # Mirrors DEFAULT_MIN_PRICE_SPREAD in const.py: the arbitrage hurdle the
 # integration applies when the config entry carries no explicit value.
 DEFAULT_MIN_PRICE_SPREAD = 0.05
+DEFAULT_DEGRADATION_COST_PER_CYCLE = 0.42
 
 # Boundary-power fixed point: iterate until the efficiency stops moving.
 _BOUNDARY_SOLVER_MAX_ITER = 12
@@ -274,7 +275,8 @@ def extract_inputs(diag: dict) -> tuple:
 
     degradation_cost_per_cycle = options.get(
         "degradation_cost_per_cycle",
-        options.get("degradation_cost_per_kwh", 0.04),  # fallback for old diagnostics
+        # fallback for old diagnostics
+        options.get("degradation_cost_per_kwh", DEFAULT_DEGRADATION_COST_PER_CYCLE),
     )
     # Convert per-cycle to per-kWh for the DP (same as coordinator).
     # A full cycle moves usable capacity through the battery twice (charge +
