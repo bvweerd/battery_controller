@@ -75,6 +75,7 @@ template:
         device_class: power
         state_class: measurement
         state: "{{ 0 - (states('sensor.my_inverter_battery_power') | float(0)) }}"
+        availability: "{{ has_value('sensor.my_inverter_battery_power') }}"
 ```
 
 !!! tip "How to check you got it right"
@@ -100,7 +101,7 @@ automation:
     action:
       - variables:
           mode: "{{ states('sensor.battery_controller_optimal_mode') }}"
-          power_w: "{{ states('sensor.battery_controller_battery_setpoint') | float }}"
+          power_w: "{{ states('sensor.battery_controller_battery_setpoint') | float(0) }}"
       - choose:
           - conditions: "{{ power_w < -50 }}" # Charging
             sequence:
@@ -131,9 +132,36 @@ flowchart TD
     style DIS fill:#b4530922,stroke:#b45309
 ```
 
+Keep the `float(0)`. The setpoint sensor becomes `unavailable` when the integration
+cannot compute one; without a default the template then fails, no command is sent, and
+the inverter keeps running on its last one.
+
 The ±50 W dead zone around zero keeps the automation from flapping between charge and
 discharge commands on tiny setpoint changes. Match it to your **Zero Grid Deadband**
 setting.
+
+---
+
+## When the battery is stood down
+
+The integration publishes a setpoint of **0 W** when what it commands can no longer be
+justified. The **Optimization Status** sensor gives the reason in its
+`stand_down_reason` attribute:
+
+| Reason | What happened | Ends when |
+|--------|---------------|-----------|
+| `soc_unavailable` | No battery has reported a SoC for 15 minutes, or none has since the start. Applies in every mode, `manual` included. Up to that point the last known SoC is used | A SoC sensor reports |
+| `plan_expired` | The planned charge or discharge ended more than 5 minutes ago and no optimizer run replaced it. The run is retried every 5 minutes | A run succeeds |
+| `grid_sensors_unavailable` | Zero-grid control has had no complete grid reading for 60 s (or twice the response time, if longer). One missing power sensor makes the reading incomplete | All grid sensors report |
+| `optimizer_paused` | **Optimization Enabled** is off while a charge or discharge was planned | The switch is turned on |
+
+With several batteries, only the one without a SoC gets 0 W; the others carry on, and the
+optimizer plans with their capacity alone.
+
+!!! danger "Give the inverter its own safety net"
+    None of this helps when Home Assistant itself stops. If your inverter has a
+    communication timeout or watchdog, set it, so that it returns to its automatic mode
+    when commands stop coming.
 
 ---
 
@@ -173,8 +201,10 @@ saving falls short of the forecast.
 ### Grid connection cap
 
 If your connection is limited — a small fuse, or a dynamic grid tariff with a capacity
-component — set **Max grid power** in the advanced settings. The optimizer treats it as a
-hard constraint rather than discovering it by tripping something.
+component — set **Max grid power** in the advanced settings. The optimizer plans within
+it, and with grid power sensors the setpoint is also trimmed in real time when the house
+draws more than forecast. It only limits the battery: it does not discharge to shave a
+peak the house causes on its own, and it does not replace a fuse.
 
 ---
 

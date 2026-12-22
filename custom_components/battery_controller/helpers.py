@@ -18,8 +18,17 @@ UNAVAILABLE_STATES = ("unknown", "unavailable")
 
 
 def state_has_value(state: State | None) -> bool:
-    """Return whether a state object exists and carries a real reading."""
-    return state is not None and state.state not in UNAVAILABLE_STATES
+    """Return whether a state object exists and carries a real reading.
+
+    "nan" and "inf" parse as floats but are not readings: one of them in a sum
+    turns the whole sum, and every setpoint derived from it, into NaN.
+    """
+    if state is None or state.state in UNAVAILABLE_STATES:
+        return False
+    try:
+        return math.isfinite(float(state.state))
+    except (TypeError, ValueError):
+        return True  # not numeric; the caller decides what that means
 
 
 def usable_state(hass: Any, entity_id: str | None) -> State | None:
@@ -64,6 +73,27 @@ def _normalize_price_value(value: Any) -> float | None:
     if not math.isfinite(result):
         return None
     return result
+
+
+def _prices_by_position(
+    entries: Sequence[Any], now: datetime, interval_minutes: int
+) -> tuple[list[float], list[datetime]]:
+    """Read a price list without timestamps, starting at the current period.
+
+    The position in such a list is the only thing that says when a price
+    applies, so an unpublished (None) entry is dropped together with its period
+    instead of moving every later price one period earlier.
+    """
+    kept = [
+        (price, start)
+        for entry, start in zip(
+            entries,
+            synthesize_timestamps(now, interval_minutes, len(entries)),
+            strict=True,
+        )
+        if (price := _normalize_price_value(entry)) is not None
+    ]
+    return [price for price, _ in kept], [start for _, start in kept]
 
 
 def _detect_interval_from_entries(entries: Any) -> int:
@@ -446,17 +476,9 @@ def _extract_price_forecast_raw(
                 )
                 return interval_forecast, filled, detected_interval
         interval = _detect_interval_from_entries(forecast_attr)
-        forecast: list[float] = []
-        for entry in forecast_attr:
-            price = _normalize_price_value(entry)
-            if price is not None:
-                forecast.append(price)
+        forecast, starts = _prices_by_position(forecast_attr, now, interval)
         if forecast:
-            return (
-                forecast,
-                synthesize_timestamps(now, interval, len(forecast)),
-                interval,
-            )
+            return forecast, starts, interval
 
     # Priority 4: Generic forecast — same timestamp-aware skip
     generic_forecast = state.attributes.get("forecast")
@@ -472,38 +494,20 @@ def _extract_price_forecast_raw(
                 )
                 return interval_forecast, filled, detected_interval
         interval = _detect_interval_from_entries(generic_forecast)
-        forecast = []
-        for entry in generic_forecast:
-            price = _normalize_price_value(entry)
-            if price is not None:
-                forecast.append(price)
+        forecast, starts = _prices_by_position(generic_forecast, now, interval)
         if forecast:
-            return (
-                forecast,
-                synthesize_timestamps(now, interval, len(forecast)),
-                interval,
-            )
+            return forecast, starts, interval
 
     # Priority 5: raw_today/raw_tomorrow WITHOUT timestamps — index-based skip
     if _raw_ref and not _raw_first_has_ts:
         now_local = dt_util.now()
         raw_interval = _detect_interval_from_entries(_raw_ref)
         skip_index = _skip_index_since_local_midnight(now_local, raw_interval)
-        forecast = []
-        for entry in raw_today_list[skip_index:]:
-            price = _normalize_price_value(entry)
-            if price is not None:
-                forecast.append(price)
-        for entry in raw_tomorrow_list:
-            price = _normalize_price_value(entry)
-            if price is not None:
-                forecast.append(price)
+        forecast, starts = _prices_by_position(
+            [*raw_today_list[skip_index:], *raw_tomorrow_list], now, raw_interval
+        )
         if forecast:
-            return (
-                forecast,
-                synthesize_timestamps(now, raw_interval, len(forecast)),
-                raw_interval,
-            )
+            return forecast, starts, raw_interval
 
     # today/tomorrow — use interval-aware skip index
     now_local = dt_util.now()
@@ -518,18 +522,13 @@ def _extract_price_forecast_raw(
         combined.extend(today_attr[skip_index:])
     if isinstance(tomorrow_attr, list):
         combined.extend(tomorrow_attr)
-    forecast = []
-    for entry in combined:
-        price = _normalize_price_value(entry)
-        if price is not None:
-            forecast.append(price)
+    forecast, starts = _prices_by_position(combined, now, interval)
     if forecast:
-        return forecast, synthesize_timestamps(now, interval, len(forecast)), interval
+        return forecast, starts, interval
 
     # Last resort: current state value
-    try:
-        price = float(state.state)
-    except (TypeError, ValueError):
+    price = _normalize_price_value(state.state)
+    if price is None:
         return [], [], 60
     return [price], synthesize_timestamps(now, 60, 1), 60
 

@@ -191,6 +191,7 @@ async def async_get_config_entry_diagnostics(
         optimization_data = {
             "last_update_success": optimization_coord.last_update_success,
             "failure_reason": optimization_coord.last_failure_reason,
+            "stand_down_reason": optimization_coord.stand_down_reason,
             "control_mode": data.get("control_mode"),
             "optimal_mode": data.get("optimal_mode"),
             "optimal_power_kw": data.get("optimal_power_kw"),

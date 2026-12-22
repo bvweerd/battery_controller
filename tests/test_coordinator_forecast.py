@@ -351,6 +351,36 @@ async def test_async_update_data_time_shifted_forecast(hass):
 
 
 @pytest.mark.asyncio
+async def test_weather_outage_does_not_shorten_the_consumption_forecast(hass):
+    """Two days without weather used to leave no consumption forecast at all."""
+    now = datetime(2024, 6, 15, 10, 0, 0, tzinfo=timezone.utc)
+    weather_coord = MagicMock()
+    weather_coord.data = {
+        "radiation_forecast": [100.0] * 48,
+        "forecast_start_utc": now - timedelta(hours=48),
+    }
+    with (
+        patch(
+            "custom_components.battery_controller.coordinator_forecast.ConsumptionForecastModel",
+            return_value=_make_mock_consumption(),
+        ),
+        patch(
+            "custom_components.battery_controller.coordinator_forecast.dt_util.utcnow",
+            return_value=now,
+        ),
+    ):
+        coord = ForecastCoordinator(hass, weather_coord, _minimal_config())
+        coord.net_load_model = MagicMock()
+        coord.net_load_model.forecast = MagicMock(
+            side_effect=lambda radiation: (None, [0.4] * len(radiation), None)
+        )
+        result = await coord._async_update_data()
+
+    assert result["consumption_forecast_kw"] == [0.4] * 192
+    assert result["net_load_forecast_kw"] == [0.4] * 192
+
+
+@pytest.mark.asyncio
 async def test_async_update_data_with_ac_pv_model(hass):
     """ForecastCoordinator processes AC PV arrays in _async_update_data."""
     pv_arrays = [

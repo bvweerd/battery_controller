@@ -330,6 +330,17 @@ STALE_SENSOR_MIN_LIMIT_S = 60.0
 # count as proof that the sensors behind it are alive, in W. Small enough to
 # catch any real household change, large enough to ignore float noise.
 GRID_READING_ALIVE_W = 5.0
+# How long the first step of a plan may outlive its price period. The run that
+# replaces it is triggered at the period boundary, so past this the optimizer is
+# failing and the battery is stood down instead of kept on an expired plan.
+PLAN_EXPIRY_GRACE_S = 300.0
+# How long a battery is still controlled on its last known SoC after the sensor
+# went away. At a 1C rate a pack moves 25 % in this time.
+SOC_MAX_AGE_S = 900.0
+# Interval of the watchdog that enforces both, and the pause between the
+# optimizer runs it requests itself.
+WATCHDOG_INTERVAL_S = 60.0
+WATCHDOG_RETRY_S = 300.0
 WEATHER_STALE_AFTER_MINUTES = 120.0  # minutes — weather data older than this is treated as stale (4 missed updates)
 # Plausibility ceiling for a learned hourly consumption sample, in kW.
 # An hourly statistics "change" equals the average power over that hour, so a

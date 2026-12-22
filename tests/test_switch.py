@@ -108,7 +108,8 @@ async def test_turn_off_clears_is_on():
     assert switch.is_on is False
     assert switch.coordinator.optimization_enabled is False
     switch.async_write_ha_state.assert_called_once()
-    switch.coordinator.async_request_refresh.assert_not_called()
+    # The refresh is what stands a running charge down without a real-time loop.
+    switch.coordinator.async_request_refresh.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------

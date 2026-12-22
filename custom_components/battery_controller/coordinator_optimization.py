@@ -63,11 +63,15 @@ from .const import (
     MODE_HYBRID_PLUS,
     MODE_MANUAL,
     MODE_ZERO_GRID,
+    PLAN_EXPIRY_GRACE_S,
     PRICE_CHANGE_REOPTIMIZE_ABS_EUR,
     PRICE_CHANGE_REOPTIMIZE_THRESHOLD,
     SETPOINT_STABLE_THRESHOLD_KW,
+    SOC_MAX_AGE_S,
     STALE_SENSOR_MIN_LIMIT_S,
     STALE_SENSOR_MULTIPLIER,
+    WATCHDOG_INTERVAL_S,
+    WATCHDOG_RETRY_S,
 )
 from .coordinator_forecast import ForecastCoordinator
 from .coordinator_weather import WeatherDataCoordinator
@@ -119,6 +123,12 @@ _SURPLUS_COVERS_PLAN_FRACTION = 0.8
 # Energy commanded in the opposite direction within a scored step, as a
 # fraction of the direction being scored, above which the step is not sampled.
 _MIXED_STEP_TOLERANCE = 0.02
+
+# Why the battery is held at 0 W although a mode or plan asks for power.
+STAND_DOWN_PAUSED = "optimizer_paused"
+STAND_DOWN_PLAN_EXPIRED = "plan_expired"
+STAND_DOWN_NO_SOC = "soc_unavailable"
+STAND_DOWN_NO_GRID = "grid_sensors_unavailable"
 
 
 def _mode_from_power_kw(power_kw: float) -> str:
@@ -205,12 +215,22 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         # Sensors already warned about for unexpected units (avoid log spam)
         self._warned_sensor_units: set[str] = set()
 
-        # First SoC sensor from any battery subentry (used for availability tracking)
-        self._battery_soc_sensor: str | None = (
-            self._battery_subentries[0][1].get(CONF_BATTERY_SOC_SENSOR)
-            if self._battery_subentries
-            else None
-        )
+        # SoC sensors of all batteries (used for availability tracking)
+        self._battery_soc_sensors: list[str] = [
+            data[CONF_BATTERY_SOC_SENSOR]
+            for _, data in self._battery_subentries
+            if data.get(CONF_BATTERY_SOC_SENSOR)
+        ]
+
+        # Fail-safe state, see _stand_down_reason_for.
+        # End of the step now being executed; None until the first run.
+        self._plan_valid_until: datetime | None = None
+        self._watchdog_refresh_at: datetime | None = None
+        # When each battery's SoC sensor last had a reading.
+        self._soc_seen_at: dict[str, datetime] = {}
+        self._grid_missing_since: datetime | None = None
+        self._stand_down_reason: str | None = None
+        self._unsub_watchdog: Any | None = None
 
         # Last optimization result and effective mode (persists between real-time updates)
         self._last_result: OptimizationResult | None = None
@@ -728,13 +748,19 @@ class OptimizationCoordinator(DataUpdateCoordinator):
                 "Tracking feed-in price sensor: %s", self._feed_in_price_sensor
             )
 
-        if self._battery_soc_sensor:
+        if self._battery_soc_sensors:
             self._unsub_soc = async_track_state_change_event(
                 self.hass,
-                [self._battery_soc_sensor],
+                self._battery_soc_sensors,
                 self._handle_soc_available,
             )
-            _LOGGER.debug("Tracking SoC sensor: %s", self._battery_soc_sensor)
+            _LOGGER.debug("Tracking SoC sensors: %s", self._battery_soc_sensors)
+
+        self._unsub_watchdog = async_track_time_interval(
+            self.hass,
+            self._handle_watchdog,
+            timedelta(seconds=WATCHDOG_INTERVAL_S),
+        )
 
         @callback
         def _on_forecast_update() -> None:
@@ -781,10 +807,12 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         if not new_state:
             return
 
+        if not state_has_value(new_state):
+            return
         try:
             new_price = float(new_state.state)
         except (ValueError, TypeError):
-            return  # Sensor is unavailable/unknown, ignore
+            return  # Not a price, ignore
 
         old_state = event.data.get("old_state")
         was_unavailable = self._last_price is None or not state_has_value(old_state)
@@ -933,7 +961,7 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         if not state_has_value(old_state) and state_has_value(new_state):
             _LOGGER.debug(
                 "SoC sensor '%s' became available, triggering optimization",
-                self._battery_soc_sensor,
+                event.data.get("entity_id"),
             )
             self._optimization_trigger_source = "soc_available"
             self.hass.async_create_task(self.async_request_refresh())
@@ -955,7 +983,11 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             _LOGGER.debug(
                 "Grid power sensors unavailable; real-time zero_grid update skipped"
             )
+            if self._grid_missing_since is None:
+                self._grid_missing_since = dt_util.utcnow()
+            self._stand_down_if_needed()
             return
+        self._grid_missing_since = None
 
         # Stale sensor detection (P4.1): if any contributing grid sensor has
         # not reported recently its reading may be unreliable. The check covers
@@ -968,10 +1000,7 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         # controller in an over-committed setpoint (e.g. the battery left
         # discharging after a Quooker/kettle spike), which only the next full
         # optimizer run would clear. Instead the flag is handled per-mode below.
-        stale_limit_s = max(
-            STALE_SENSOR_MULTIPLIER * self.zero_grid_controller.config.response_time_s,
-            STALE_SENSOR_MIN_LIMIT_S,
-        )
+        stale_limit_s = self._grid_stale_limit_s()
         grid_sensor_stale = self._find_stale_power_sensor(stale_limit_s) is not None
         # A sensor that has not reported is only untrustworthy if the reading it
         # feeds has stopped moving too. The common false positive is a sensor
@@ -1045,27 +1074,36 @@ class OptimizationCoordinator(DataUpdateCoordinator):
                     else rt_power_kw * 1000
                 )
 
-        if not self._optimization_enabled and rt_effective_mode in (
-            ACTION_CHARGING,
-            ACTION_DISCHARGING,
-        ):
-            # The optimizer is paused, so the cached charge/discharge is the
-            # first step of a plan that is no longer being refreshed. Executing
-            # it kept e.g. a 3 kW grid charge running for as long as the switch
-            # stayed off, long after the price period it was planned for.
-            # Plan-independent control (zero_grid, manual) is unaffected.
-            rt_effective_mode = ACTION_IDLE
-            controller_schedule_w = 0.0
+        stand_down_reason = None
+        if rt_effective_mode in (ACTION_CHARGING, ACTION_DISCHARGING):
+            # The cached charge/discharge is only valid for the step it was
+            # planned for. Plan-independent control is unaffected.
+            stand_down_reason = self._stand_down_reason_for("follow_schedule")
+            if stand_down_reason:
+                rt_effective_mode = ACTION_IDLE
+                controller_schedule_w = 0.0
 
         controller_mode = self._resolve_controller_mode(
             rt_effective_mode, current_grid_w, battery_state.power_kw * 1000
         )
+        if self._soc_unknown:
+            # No mode may move energy without a SoC to limit it. This comes
+            # after the resolution above, which can turn idle into zero_grid.
+            stand_down_reason = STAND_DOWN_NO_SOC
+            rt_effective_mode = ACTION_IDLE
+            controller_mode = ACTION_IDLE
+            controller_schedule_w = 0.0
+        self._note_stand_down(stand_down_reason)
 
         # A stale grid reading is only relevant to grid-driven control. For
         # follow_schedule / manual / idle the setpoint comes from the DP schedule
         # or the user, not the live grid, so holding the last setpoint (as before)
         # is correct and safe.
-        if grid_sensor_stale and controller_mode != "zero_grid":
+        if (
+            grid_sensor_stale
+            and controller_mode != "zero_grid"
+            and stand_down_reason is None
+        ):
             _LOGGER.debug(
                 "Grid power sensor stale (>%.0f s); holding %s setpoint",
                 stale_limit_s,
@@ -1081,6 +1119,7 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             current_battery_w=battery_state.power_kw * 1000,
             dp_schedule_w=controller_schedule_w,
             mode=controller_mode,
+            grid_is_live=True,
         )
 
         # Stale sensor in zero_grid: the live grid drives the setpoint. Acting on
@@ -1419,16 +1458,194 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             return False
         return bool(self._power_consumption_sensors or self._power_production_sensors)
 
-    def _control_action(self, **kwargs: Any) -> dict[str, Any]:
+    def _grid_stale_limit_s(self) -> float:
+        """Age from which a grid reading no longer counts as current."""
+        return float(
+            max(
+                STALE_SENSOR_MULTIPLIER
+                * self.zero_grid_controller.config.response_time_s,
+                STALE_SENSOR_MIN_LIMIT_S,
+            )
+        )
+
+    # -- fail-safe -----------------------------------------------------------
+
+    @property
+    def stand_down_reason(self) -> str | None:
+        """Why the battery is held at 0 W, or None in normal operation."""
+        return self._stand_down_reason
+
+    @property
+    def _blind_batteries(self) -> set[str]:
+        """Batteries whose SoC has been unknown for too long to control them."""
+        now = dt_util.utcnow()
+        limit = timedelta(seconds=SOC_MAX_AGE_S)
+        return {
+            sid
+            for sid, data in self._battery_subentries
+            if data.get(CONF_BATTERY_SOC_SENSOR)
+            and (sid not in self._soc_seen_at or now - self._soc_seen_at[sid] > limit)
+        }
+
+    @property
+    def _soc_unknown(self) -> bool:
+        """Whether no battery at all has a usable SoC."""
+        configs = self._dispatcher.configs
+        return bool(configs) and not self._dispatcher.active_configs
+
+    def _plan_expired(self) -> bool:
+        """Whether the step being executed ended without a run replacing it."""
+        return (
+            self._plan_valid_until is not None
+            and dt_util.utcnow()
+            > self._plan_valid_until + timedelta(seconds=PLAN_EXPIRY_GRACE_S)
+        )
+
+    def _stand_down_reason_for(self, controller_mode: str) -> str | None:
+        """Why ``controller_mode`` may not command power now, or None if it may.
+
+        A setpoint may never outlive what justified it:
+
+        - every mode needs a SoC, or the SoC limits cannot be enforced;
+        - a planned charge or discharge needs an optimizer that is running and
+          a step that has not ended;
+        - zero-grid control needs a grid reading.
+        """
+        if self._soc_unknown:
+            return STAND_DOWN_NO_SOC
+        if controller_mode == "follow_schedule":
+            if not self._optimization_enabled:
+                return STAND_DOWN_PAUSED
+            if self._plan_expired():
+                return STAND_DOWN_PLAN_EXPIRED
+        if (
+            controller_mode == "zero_grid"
+            and self._grid_missing_since is not None
+            and (dt_util.utcnow() - self._grid_missing_since).total_seconds()
+            >= self._grid_stale_limit_s()
+        ):
+            return STAND_DOWN_NO_GRID
+        return None
+
+    def _note_stand_down(self, reason: str | None) -> None:
+        """Record the fail-safe state and log each change once."""
+        if reason == self._stand_down_reason:
+            return
+        self._stand_down_reason = reason
+        if reason in (None, STAND_DOWN_PAUSED):
+            _LOGGER.info("Battery control: %s", reason or "back to normal operation")
+        else:
+            _LOGGER.warning("Holding the battery at 0 W: %s", reason)
+
+    @callback
+    def _stand_down_if_needed(self) -> None:
+        """Publish 0 W when the setpoint now commanded lost its justification."""
+        if self.data is None:
+            return
+        self.get_current_battery_state()  # refreshes which batteries are blind
+        action = self.data.get("control_action", {})
+        reason = self._stand_down_reason_for(action.get("mode", ""))
+        if reason is None:
+            return
+        self._note_stand_down(reason)
+        if action.get("target_power_w", 0.0) != 0.0:
+            self.async_set_updated_data(self._stood_down_data(self.data, reason))
+
+    @callback
+    def _handle_watchdog(self, now: datetime) -> None:
+        """Replace a plan that ran out, and stand down when that fails.
+
+        Runs next to the real-time loop, which is absent without grid sensors
+        and returns early without a grid reading. The coordinator's own refresh
+        interval cannot do this: every setpoint the loop publishes restarts it.
+        """
+        now_utc = dt_util.utcnow()
+        if (
+            self._optimization_enabled
+            and self._plan_valid_until is not None
+            and now_utc
+            > self._plan_valid_until + timedelta(seconds=WATCHDOG_INTERVAL_S)
+            and (
+                self._watchdog_refresh_at is None
+                or now_utc - self._watchdog_refresh_at
+                >= timedelta(seconds=WATCHDOG_RETRY_S)
+            )
+        ):
+            self._watchdog_refresh_at = now_utc
+            self._optimization_trigger_source = "plan_expired"
+            self.hass.async_create_task(self.async_request_refresh())
+        self._stand_down_if_needed()
+
+    def _fleet_power_w(self) -> float | None:
+        """Measured power of all batteries (positive = charge), if complete."""
+        total_w = 0.0
+        for sid, data in self._battery_subentries:
+            state = self._per_battery_states.get(sid)
+            if (
+                state is None
+                or usable_state(self.hass, data.get(CONF_BATTERY_POWER_SENSOR)) is None
+            ):
+                return None
+            total_w += state.power_kw * 1000
+        return total_w
+
+    def _limit_to_grid_connection(
+        self, action: dict[str, Any], current_grid_w: float, previous_target_w: float
+    ) -> None:
+        """Trim a setpoint that would push the grid connection over its cap.
+
+        The DP plans within the cap using forecasts; the house does not have to
+        follow them. Only reduces the setpoint: it never starts a discharge to
+        shave a peak the house causes on its own.
+        """
+        cap_w = self.battery_config.max_grid_power_kw * 1000
+        if cap_w <= 0 or action["target_power_w"] == 0:
+            return
+        target_w = action["target_power_w"]
+        battery_w = self._fleet_power_w()
+        if battery_w is None:
+            battery_w = previous_target_w
+        house_w = current_grid_w - battery_w
+        if target_w > 0:
+            limited_w = min(target_w, max(0.0, cap_w - house_w))
+        else:
+            limited_w = max(target_w, -max(0.0, cap_w + house_w))
+        if limited_w == target_w:
+            return
+        _LOGGER.debug(
+            "Grid connection cap %.0f W: setpoint %.0f W -> %.0f W (house %.0f W)",
+            cap_w,
+            target_w,
+            limited_w,
+            house_w,
+        )
+        action["target_power_w"] = limited_w
+        action["target_power_kw"] = limited_w / 1000
+        if abs(limited_w) <= self.zero_grid_controller.config.deadband_w:
+            action["action_mode"] = ACTION_IDLE
+        self.zero_grid_controller.reset_setpoint(limited_w)
+
+    def _control_action(
+        self, *, grid_is_live: bool = False, **kwargs: Any
+    ) -> dict[str, Any]:
         """Ask the zero-grid controller for a setpoint, with the live deadband.
 
         The only way the coordinator calls get_control_action. The number
         entity writes the deadband option without a reload, and the
         controller used to keep the value it was created with; syncing it here
         rather than at each call site means a new caller cannot forget it.
+
+        ``grid_is_live`` says that ``current_grid_w`` was measured, which is
+        what the grid connection cap needs to be enforced.
         """
         self.zero_grid_controller.config.deadband_w = self._hybrid_deadband_w()
-        return self.zero_grid_controller.get_control_action(**kwargs)
+        previous_target_w = self.zero_grid_controller.last_target_w
+        action = self.zero_grid_controller.get_control_action(**kwargs)
+        if grid_is_live:
+            self._limit_to_grid_connection(
+                action, kwargs["current_grid_w"], previous_target_w
+            )
+        return action
 
     def _resolve_controller_mode(
         self,
@@ -1546,35 +1763,24 @@ class OptimizationCoordinator(DataUpdateCoordinator):
 
         Returns:
             Grid power in W (positive = import), or None if no sensors are
-            configured or none of the configured sensors has a usable reading
-            (callers then fall back to the forecast-based estimate instead of
-            acting on a fictitious 0 W).
+            configured or any of them has no usable reading. A partial sum is
+            not a grid reading: with the import meter gone, an export of 0 W
+            looks like a balanced house.
         """
         if not (self._power_consumption_sensors or self._power_production_sensors):
             return None
 
-        total_consumption = 0.0
-        total_production = 0.0
-        got_reading = False
-
-        # Sum all consumption sensors
-        for sensor_id in self._power_consumption_sensors:
-            value = self._read_power_sensor_w(sensor_id)
-            if value is not None:
-                total_consumption += value
-                got_reading = True
-
-        # Sum all production sensors
-        for sensor_id in self._power_production_sensors:
-            value = self._read_power_sensor_w(sensor_id)
-            if value is not None:
-                total_production += value
-                got_reading = True
-
-        if not got_reading:
-            return None
-
-        return total_consumption - total_production
+        total_w = 0.0
+        for sensor_ids, sign in (
+            (self._power_consumption_sensors, 1.0),
+            (self._power_production_sensors, -1.0),
+        ):
+            for sensor_id in sensor_ids:
+                value = self._read_power_sensor_w(sensor_id)
+                if value is None:
+                    return None
+                total_w += sign * value
+        return total_w
 
     def _read_power_sensor_w(self, sensor_id: str) -> float | None:
         """Read one power sensor and convert its value to W.
@@ -1617,6 +1823,7 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             "_unsub_mid_period_timer",
             "_unsub_price_model_refresh",
             "_unsub_realtime",
+            "_unsub_watchdog",
         ):
             unsub = getattr(self, attr)
             if unsub:
@@ -1641,6 +1848,7 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         if soc_sensor:
             state = usable_state(self.hass, soc_sensor)
             if state is not None:
+                self._soc_seen_at[subentry_id] = dt_util.utcnow()
                 unit = state.attributes.get("unit_of_measurement", "")
                 if unit in ("kWh", "Wh"):
                     soc_kwh = soc_value / 1000 if unit == "Wh" else soc_value
@@ -1691,7 +1899,8 @@ class OptimizationCoordinator(DataUpdateCoordinator):
     def get_current_battery_state(self) -> BatteryState:
         """Get combined battery state from all battery subentries.
 
-        Also caches per-battery states in self._per_battery_states for setpoint splitting.
+        Also caches per-battery states in self._per_battery_states for setpoint
+        splitting, and takes batteries without a usable SoC out of the fleet.
         """
         if not self._individual_battery_configs:
             # No battery subentries — return safe default
@@ -1715,11 +1924,15 @@ class OptimizationCoordinator(DataUpdateCoordinator):
                 subentry_data, battery_config, fallback, sid
             )
             per_battery[sid] = state
-            total_soc_kwh += state.soc_kwh
             total_power_kw += state.power_kw
-            total_capacity_kwh += battery_config.capacity_kwh
 
         self._per_battery_states = per_battery
+        self._exclude_batteries(self._blind_batteries)
+        for sid, battery_config in (
+            self._dispatcher.active_configs or self._individual_battery_configs
+        ):
+            total_soc_kwh += per_battery[sid].soc_kwh
+            total_capacity_kwh += battery_config.capacity_kwh
 
         combined_soc_percent = (
             (total_soc_kwh / total_capacity_kwh) * 100.0
@@ -1738,6 +1951,24 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             power_kw=total_power_kw,
             mode=_mode_from_power_kw(total_setpoint_kw),
         )
+
+    def _exclude_batteries(self, blind: set[str]) -> None:
+        """Plan and dispatch without the batteries in ``blind``."""
+        if blind == self._dispatcher.excluded:
+            return
+        if blind:
+            _LOGGER.warning(
+                "Not controlling batteries without a usable SoC: %s",
+                ", ".join(sorted(blind)),
+            )
+        else:
+            _LOGGER.info("All batteries report a SoC again")
+        self._dispatcher.excluded = blind
+        self._rebuild_fleet_config()
+        if self.data is not None and not self._optimization_running:
+            # The current plan was made for another fleet.
+            self._optimization_trigger_source = "battery_availability"
+            self.hass.async_create_task(self.async_request_refresh())
 
     def _split_setpoint(self, total_kw: float, mode: str = "") -> dict[str, float]:
         """Split the combined setpoint across batteries (see BatteryDispatcher)."""
@@ -1767,8 +1998,16 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         self._individual_battery_configs = [
             (sid, BatteryConfig.from_subentry(data)) for sid, data in live
         ]
+        self._rebuild_fleet_config()
+
+    def _rebuild_fleet_config(self) -> None:
+        """Aggregate the controllable batteries into the fleet configuration."""
         self.battery_config = aggregate_battery_configs(
-            [cfg for _, cfg in self._individual_battery_configs]
+            [
+                cfg
+                for _, cfg in self._dispatcher.active_configs
+                or self._individual_battery_configs
+            ]
         )
         self._apply_entry_level_config()
         # The zero-grid controller clamps every real-time setpoint with these
@@ -1836,6 +2075,11 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         self._pending_optimization = False
         try:
             return await self._run_optimization()
+        except UpdateFailed:
+            raise  # _run_optimization recorded the reason
+        except Exception as err:
+            self._last_failure_reason = f"{type(err).__name__}: {err}"
+            raise
         finally:
             self._optimization_running = False
             if self._pending_optimization:
@@ -1855,30 +2099,52 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         sensors, or zero-grid control switched off) the cached control action
         was republished unchanged for as long as the switch stayed off.
         """
+        if self._control_mode == MODE_MANUAL and not self._soc_unknown:
+            # Manual control does not depend on the plan; keep it adjustable.
+            self._note_stand_down(None)
+            return self._data_with_action(data, "manual", self._get_manual_setpoint_w())
         if self._effective_mode not in (ACTION_CHARGING, ACTION_DISCHARGING):
             return data
-        self._effective_mode = ACTION_IDLE
-        self._effective_power = 0.0
-        self._controller_schedule_w = 0.0
-        battery_state = data.get("battery_state") or self.get_current_battery_state()
+        self._note_stand_down(STAND_DOWN_PAUSED)
+        return self._stood_down_data(data, STAND_DOWN_PAUSED)
+
+    def _stood_down_data(self, data: dict[str, Any], reason: str) -> dict[str, Any]:
+        """Coordinator data with the battery commanded to 0 W."""
+        if reason in (STAND_DOWN_PAUSED, STAND_DOWN_PLAN_EXPIRED):
+            # Only a new run may command power again. The other reasons end by
+            # themselves, when the sensor returns.
+            self._effective_mode = ACTION_IDLE
+            self._effective_power = 0.0
+            self._controller_schedule_w = 0.0
+        return self._data_with_action(data, ACTION_IDLE, 0.0)
+
+    def _data_with_action(
+        self, data: dict[str, Any], mode: str, setpoint_w: float
+    ) -> dict[str, Any]:
+        """Coordinator data with the control action replaced, without a new run."""
+        battery_state = self.get_current_battery_state()
         control_action = self._control_action(
             current_grid_w=float(
                 data.get("control_action", {}).get("current_grid_w", 0.0)
             ),
             current_soc_kwh=battery_state.soc_kwh,
             current_battery_w=battery_state.power_kw * 1000,
-            dp_schedule_w=0.0,
-            mode=ACTION_IDLE,
+            dp_schedule_w=setpoint_w,
+            mode=mode,
         )
-        battery_setpoints = self._split_setpoint(0.0, self._control_mode)
+        target_kw = control_action["target_power_kw"]
+        battery_setpoints = self._split_setpoint(target_kw, self._control_mode)
         self._last_battery_setpoints = dict(battery_setpoints)
         self._record_dispatched_setpoints(battery_setpoints, dt_util.utcnow())
         return {
             **data,
             "control_action": control_action,
+            "battery_state": battery_state,
+            "per_battery_states": dict(self._per_battery_states),
             "battery_setpoints": battery_setpoints,
-            "optimal_power_kw": 0.0,
-            "optimal_mode": ACTION_IDLE,
+            "control_mode": self._control_mode,
+            "optimal_power_kw": target_kw,
+            "optimal_mode": mode,
             "updated_at": dt_util.now().isoformat(),
         }
 
@@ -3031,16 +3297,13 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             "OptimizationCoordinator: Fetching price sensor state for %s.",
             self._price_sensor,
         )
-        price_state = self.hass.states.get(self._price_sensor)
+        price_state = usable_state(self.hass, self._price_sensor)
         price_forecast: list[float] = []
         price_start_times: list[datetime] = []
         price_interval: int = 60
         price_forecast_source: str = "live"
 
-        sensor_ok = price_state is not None and price_state.state not in (
-            "unknown",
-            "unavailable",
-        )
+        sensor_ok = price_state is not None
         _LOGGER.debug(
             "OptimizationCoordinator: Price sensor state fetched (available: %s).",
             sensor_ok,
@@ -3485,6 +3748,11 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             min_spread=min_spread,
         )
 
+        stand_down_reason = STAND_DOWN_NO_SOC if self._soc_unknown else None
+        if stand_down_reason:
+            effective_mode = ACTION_IDLE
+            effective_power = 0.0
+
         controller_schedule_w = (
             effective_power * 1000 if effective_mode != ACTION_IDLE else 0.0
         )
@@ -3517,8 +3785,28 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         controller_mode = self._resolve_controller_mode(
             effective_mode, current_grid, battery_state.power_kw * 1000
         )
+        realtime_control = self._realtime_control_enabled
+        if (
+            stand_down_reason is None
+            and controller_mode == "zero_grid"
+            and realtime_control
+            and realtime_grid_w is None
+        ):
+            # The forecast estimate is good enough to pick a mode, not to
+            # regulate on: the loop would integrate an error nobody measured.
+            stand_down_reason = STAND_DOWN_NO_GRID
+        if stand_down_reason:
+            controller_mode = ACTION_IDLE
+        self._note_stand_down(stand_down_reason)
+        self._plan_valid_until = (
+            step_starts[1]
+            if len(step_starts) > 1
+            else now_utc + timedelta(hours=step_durations_hours[0])
+        )
+        self._watchdog_refresh_at = None
 
         control_action = self._control_action(
+            grid_is_live=realtime_grid_w is not None,
             current_grid_w=current_grid,
             current_soc_kwh=battery_state.soc_kwh,
             current_battery_w=battery_state.power_kw * 1000,
@@ -3529,7 +3817,6 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         # Battery-controlled zero_grid: without our own real-time loop (no grid
         # power sensors, or zero-grid control switched off) a zero_grid step
         # publishes 0 W and the battery inverter balances with its own sensors.
-        realtime_control = self._realtime_control_enabled
         if not realtime_control and effective_mode == "zero_grid":
             control_action["target_power_w"] = 0.0
             control_action["target_power_kw"] = 0.0

@@ -866,7 +866,12 @@ class OptimizationStatusSensor(BatteryControllerSensor):
             return "initializing"
         if not self.coordinator.optimization_enabled:
             return "disabled"
-        if not self.coordinator.last_update_success:
+        # The reason, not only last_update_success: the real-time loop sets that
+        # flag back to True on its next publish, seconds after a failed run.
+        if (
+            not self.coordinator.last_update_success
+            or self.coordinator.last_failure_reason
+        ):
             return "failed"
         last_success = self.coordinator.last_success_time
         if last_success is not None:
@@ -907,6 +912,7 @@ class OptimizationStatusSensor(BatteryControllerSensor):
         attrs: dict[str, Any] = {
             "last_update_success": self.coordinator.last_update_success,
             "failure_reason": self.coordinator.last_failure_reason,
+            "stand_down_reason": self.coordinator.stand_down_reason,
             "last_success": str(last_success) if last_success else None,
             "age_minutes": age_minutes,
             "update_interval_minutes": interval.total_seconds() / 60,
