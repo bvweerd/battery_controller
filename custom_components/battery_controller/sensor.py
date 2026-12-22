@@ -575,10 +575,17 @@ class BatteryDailySavingsSensor(BatteryControllerSensor):
     def extra_state_attributes(self) -> dict[str, Any]:
         if self.coordinator.data is None:
             return {}
-        return {
+        attrs = {
             "baseline_cost": round(self.coordinator.data.get("baseline_cost", 0.0), 3),
             "optimized_cost": round(self.coordinator.data.get("total_cost", 0.0), 3),
         }
+        grid_share = self.coordinator.data.get("grid_energy_share")
+        result = self.coordinator.data.get("optimization_result")
+        if grid_share is not None and result is not None:
+            # An estimate; the supplier decides whether the credit is paid.
+            attrs["storage_tax_credit"] = round(result.storage_tax_credit_eur, 3)
+            attrs["grid_energy_share"] = round(grid_share, 3)
+        return attrs
 
 
 class BatteryShadowPriceSensor(BatteryControllerSensor):
@@ -612,13 +619,17 @@ class BatteryShadowPriceSensor(BatteryControllerSensor):
         shadow_price = self.coordinator.data.get("shadow_price_eur_kwh", 0.0)
         rte = self.coordinator.battery_config.round_trip_efficiency
         sqrt_rte_val = rte**0.5
+        export_credit = self.coordinator.data.get("current_export_credit", 0.0)
         return {
             "shadow_price_eur_kwh": shadow_price,
             # Minimum sell price at which discharging/exporting captures full value:
             # 1 kWh drawn from the battery reaches the meter as sqrt(RTE) kWh, so
             # the sell price must exceed lambda / sqrt(RTE) to beat holding it.
+            # A storage tax credit comes on top of the sell price.
             "discharge_threshold_eur_kwh": (
-                round(shadow_price / sqrt_rte_val, 4) if sqrt_rte_val > 0 else None
+                round(shadow_price / sqrt_rte_val - export_credit, 4)
+                if sqrt_rte_val > 0
+                else None
             ),
             # Maximum buy price at which charging is still economically justified:
             # 1 kWh bought stores only sqrt(RTE) kWh, worth lambda * sqrt(RTE).

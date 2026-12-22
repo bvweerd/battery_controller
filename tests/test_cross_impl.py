@@ -103,6 +103,7 @@ def test_integration_matches_fixture(case: dict) -> None:
         degradation_cost_per_kwh=inp["degradation_cost_per_kwh"],
         min_price_spread=inp["min_price_spread"],
         pv_dc_forecast=inp["pv_dc"],
+        export_credit_forecast=inp.get("export_credit"),
     )
     expected = case["expected"]
     assert result.power_schedule_kw == pytest.approx(
@@ -142,6 +143,7 @@ def test_simulator_matches_fixture(case: dict) -> None:
         inp["degradation_cost_per_kwh"],
         inp["min_price_spread"],
         pv_dc,
+        export_credit_forecast=inp.get("export_credit"),
     )
     power, _modes, soc = sim.forward_pass(
         V,
@@ -160,6 +162,7 @@ def test_simulator_matches_fixture(case: dict) -> None:
         inp["degradation_cost_per_kwh"],
         power_step_w,
         arbitrage_cost_per_kwh=max(0.0, inp["min_price_spread"]) / 2.0,
+        export_credit_forecast=inp.get("export_credit"),
     )
     expected = case["expected"]
     assert power == pytest.approx(expected["power_schedule_kw"], abs=1e-9)
@@ -226,6 +229,7 @@ def _simulate_full(case: dict):
         inp["degradation_cost_per_kwh"],
         inp["min_price_spread"],
         pv_dc,
+        export_credit_forecast=inp.get("export_credit"),
     )
     power, modes, soc = sim.forward_pass(
         V,
@@ -244,6 +248,7 @@ def _simulate_full(case: dict):
         inp["degradation_cost_per_kwh"],
         step_w,
         arbitrage_cost_per_kwh=max(0.0, inp["min_price_spread"]) / 2.0,
+        export_credit_forecast=inp.get("export_credit"),
     )
     raw_modes = list(modes)
     power, modes, soc, raw_total, total = sim.post_process(
@@ -262,14 +267,16 @@ def _simulate_full(case: dict):
         terminal,
         _r,
         pv_dc_forecast=pv_dc,
+        export_credit_forecast=inp.get("export_credit"),
     )
     return power, modes, soc, total, raw_modes != modes
 
 
+@pytest.mark.parametrize("credit", [None, 0.1])
 @pytest.mark.parametrize("soc_kwh", [2.0, 0.2])
 @pytest.mark.parametrize("seed", range(6))
 def test_simulator_post_processing_matches_integration(
-    seed: int, soc_kwh: float
+    seed: int, soc_kwh: float, credit: float | None
 ) -> None:
     """With the filters active, the simulator still reproduces optimizer.py.
 
@@ -278,6 +285,8 @@ def test_simulator_post_processing_matches_integration(
     """
     case = _scenario(seed, soc_kwh)
     inp = case["inputs"]
+    if credit is not None:
+        inp["export_credit"] = [credit * (i % 3) / 2 for i in range(49)]
     result = optimize_battery_schedule(
         battery_config=_integration_config(case["config"]),
         current_soc_kwh=inp["soc_kwh"],
@@ -289,6 +298,7 @@ def test_simulator_post_processing_matches_integration(
         degradation_cost_per_kwh=inp["degradation_cost_per_kwh"],
         min_price_spread=inp["min_price_spread"],
         pv_dc_forecast=inp["pv_dc"],
+        export_credit_forecast=inp.get("export_credit"),
     )
     power, modes, soc, total, _changed = _simulate_full(case)
 

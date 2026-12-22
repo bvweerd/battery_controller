@@ -46,6 +46,7 @@ describe.each(cases.map(c => [c.name, c]))('cross-impl %s', (name, c) => {
     degradCost: c.inputs.degradation_cost_per_kwh,
     minPriceSpread: c.inputs.min_price_spread,
     pvDcFc: c.inputs.pv_dc,
+    exportCreditFc: c.inputs.export_credit ?? null,
   });
 
   test('power schedule matches optimizer.py', () => {

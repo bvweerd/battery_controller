@@ -1092,7 +1092,7 @@ function renderDiagnostics(raw) {
       consumFc.length ? consumFc : new Array(prices.length).fill(0),
       resolvedStepDurs.length ? resolvedStepDurs : null,
       degradPerKwhDp, opts.min_price_spread ?? DEFAULT_MIN_PRICE_SPREAD,
-      null);
+      null, null, null, sched.export_credit_forecast || null);
     // Use shadow price from diagnostics if available; otherwise compute from V
     if (opt.shadow_price_eur_kwh === undefined || opt.shadow_price_eur_kwh === null) {
       const shadow = computeShadowPrice(dp2.V, dp2.socStates, bs.soc_kwh || 5, dp2.minSocIdx);
@@ -1370,6 +1370,8 @@ function prefillSim(d) {
       addFcRow(prices[i]||0.15, feedInVal, pvFc[i]||0, consumFc[i]||1.5);
     }
   }
+  // Storage tax credit per step, as the integration gave it to the optimizer.
+  window._simExportCredit = sched.export_credit_forecast || null;
   window._simChargeEffCorrection =
     opt.charge_eff_correction
     ?? ((opt.optimizer_run_log && opt.optimizer_run_log.length)
@@ -1407,6 +1409,9 @@ function runSimulator() {
         pvDcFc: null,
         chargeEffCorrection: p.charge_eff_correction,
         dischargeEffCorrection: p.discharge_eff_correction,
+        // Only valid for the steps it was made for.
+        exportCreditFc: window._simExportCredit && window._simExportCredit.length === price.length + 1
+          ? window._simExportCredit : null,
       };
 
       const t0  = performance.now();

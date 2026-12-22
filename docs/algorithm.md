@@ -384,3 +384,43 @@ before the filters; the difference is what the filters cost.
 
 Below `min_soc` the deficit is valued at `terminal_price`. Only the cost check of the
 oscillation filter uses `deficit_penalty`, so that it cannot remove a refill.
+
+## 13. Storage tax credit
+
+Only with a [credit set](configuration.md#storage-tax-credit), and only for steps on or after
+the start date. Without it nothing in this section runs.
+
+**Ledger.** Per quarter-hour, `min(import, charge)` is grid energy and the rest of the charge
+is solar energy. Both mix in the battery, and discharging takes them in proportion. The
+measured SoC corrects the amount; energy of unknown origin counts as solar energy, and so does
+everything stored before the start date.
+
+**Assumption over the horizon.** The credit of an export depends on earlier charging, but the
+state of the DP is the SoC alone. The DP therefore gets a fixed credit per step,
+`export_credit[t] = credit × grid share[t]`:
+
+1. Plan without the credit.
+2. Plan as if everything in the battery came from the grid.
+3. Follow the ledger through that plan, and plan again with the shares it gives.
+4. Price every plan with the credit its **own** energy flows earn, plus losses, wear and the
+   arbitrage hurdle. Plan 2 or 3 is used only when it beats plan 1; otherwise the result is
+   plan 1, unchanged.
+
+In the DP the credit is a separate term in the step cost, for battery export only:
+
+```
+battery_export = min(net_export, discharge_power)
+step_cost     −= battery_export × duration × export_credit[t]
+```
+
+**Energy left at the end** can earn the credit later, but only by being discharged:
+
+```
+terminal_price = max(terminal_price,
+                     η_d × (terminal_price + export_credit[n]) − degradation − hurdle)
+```
+
+**Shadow price.** It includes the credit, at the grid share of the plan. Hybrid adds
+`export_credit[0]` to the feed-in price when it checks a planned export. Storing PV surplus
+uses the lower of the shadow prices with and without the credit, because solar energy never
+earns it.

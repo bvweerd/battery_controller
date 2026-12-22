@@ -302,7 +302,7 @@ class ModeResolution(CalibrationScoring):
                 if self._control_mode == MODE_HYBRID_PLUS:
                     current_feed_in = self._current_feed_in_price(resampled_feed_in)
                     capture_blocked = not self._should_capture_surplus(
-                        result.shadow_price_eur_kwh,
+                        result.surplus_value_eur_kwh,
                         current_feed_in,
                         max(0.0, surplus_w) / 1000.0,
                     )
@@ -342,14 +342,15 @@ class ModeResolution(CalibrationScoring):
                 # get_discharge_value.
                 discharge_kw = abs(result.optimal_power_kw)
                 to_self_kw = min(discharge_kw, max(0.0, -surplus_w) / 1000.0)
+                export_value = current_feed_in + result.current_export_credit
                 delivered_value = (
                     (
                         to_self_kw * current_price
-                        + (discharge_kw - to_self_kw) * current_feed_in
+                        + (discharge_kw - to_self_kw) * export_value
                     )
                     / discharge_kw
                     if discharge_kw > 0
-                    else current_feed_in
+                    else export_value
                 )
                 net_sell_value = delivered_value * self._discharge_efficiency_at(
                     result.optimal_power_kw
@@ -378,7 +379,7 @@ class ModeResolution(CalibrationScoring):
                     # unconditional surplus capture applies when the DP has no
                     # opinion, not when it is overruling an explicit plan.
                     capture = self._should_capture_surplus(
-                        result.shadow_price_eur_kwh,
+                        result.surplus_value_eur_kwh,
                         current_feed_in,
                         max(0.0, surplus_w) / 1000.0,
                     )

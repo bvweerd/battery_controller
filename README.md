@@ -32,6 +32,9 @@ connect to your inverter with an automation**.
   or any sensor with a forecast, extended with a model learned from history
 - **PV forecast** from open-meteo.com, or from an integration such as
   [Solcast](https://github.com/BJReplay/ha-solcast-solar)
+- **Storage tax credit** (Netherlands, from 2027, off by default): plans with the energy tax
+  your supplier may leave out on stored grid energy.
+  [Your supplier decides](https://bvweerd.github.io/battery_controller/configuration/#storage-tax-credit) whether you get it
 - **Suggestions at negative prices**: curtail PV, or use as much power as possible
 
 ## Quick start

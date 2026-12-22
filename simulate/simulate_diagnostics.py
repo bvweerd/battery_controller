@@ -406,7 +406,10 @@ def calculate_step_cost(
     charge_eff=None,
     discharge_eff=None,
     arbitrage_cost_per_kwh=0.0,
+    export_credit_per_kwh=0.0,
 ):
+    # export_credit_per_kwh is the storage tax credit on battery export, never on
+    # PV export (mirrors optimizer.py section 5).
     # arbitrage_cost_per_kwh is half the configured min_price_spread, charged
     # per kWh of COMMANDED AC throughput so one full cycle carries
     # 2 x degradation + min_price_spread.  Passive DC PV is exempt: it happens
@@ -502,6 +505,11 @@ def calculate_step_cost(
         grid_cost = energy_kwh * grid_price
     else:
         grid_cost = -energy_kwh * feed_in_price
+        if export_credit_per_kwh > 0 and action_w < 0:
+            battery_export_w = min(-net_grid_w, -action_w)
+            grid_cost -= (
+                battery_export_w * time_step_hours / 1000 * export_credit_per_kwh
+            )
 
     degradation_cost = (
         ac_throughput_kwh + passive_throughput_kwh
@@ -543,6 +551,28 @@ def _deficit_penalty_per_kwh(
     return 2.0 * worst_cost + 0.10
 
 
+def _credited_terminal_price(
+    terminal_price,
+    export_credit_per_kwh,
+    battery_config,
+    degradation_cost_per_kwh,
+    arbitrage_cost_per_kwh,
+):
+    """Terminal price with a storage tax credit (mirrors optimizer.py)."""
+    if export_credit_per_kwh <= 0:
+        return terminal_price
+    discharge_efficiency = _representative_efficiency(
+        battery_config.discharge_efficiency_curve,
+        battery_config.max_discharge_power_kw,
+    )
+    exported = (
+        discharge_efficiency * (terminal_price + export_credit_per_kwh)
+        - degradation_cost_per_kwh
+        - arbitrage_cost_per_kwh
+    )
+    return max(terminal_price, exported)
+
+
 def run_dp(
     battery_config,
     current_soc_kwh,
@@ -556,6 +586,7 @@ def run_dp(
     pv_dc_forecast=None,
     charge_eff_curve_override=None,
     discharge_eff_curve_override=None,
+    export_credit_forecast=None,
 ):
     """Run the DP backward pass and return V, policy, soc_states, soc_resolution_wh."""
     if pv_dc_forecast is None:
@@ -641,6 +672,14 @@ def run_dp(
         terminal_price = max(0.0, min(feed_in_forecast[-1], avg_tail))
     else:
         terminal_price = 0.0
+    if export_credit_forecast:
+        terminal_price = _credited_terminal_price(
+            terminal_price,
+            export_credit_forecast[n_steps],
+            battery_config,
+            degradation_cost_per_kwh,
+            arbitrage_cost_per_kwh,
+        )
     # Ending below min_soc is penalised above any refill cost (mirrors
     # optimizer.py deficit_penalty_per_kwh).
     deficit_penalty = _deficit_penalty_per_kwh(
@@ -695,6 +734,7 @@ def run_dp(
         time_step_hours = step_durations_hours[t]
         grid_price = price_forecast[t]
         feed_in_price = feed_in_forecast[t] if t < len(feed_in_forecast) else grid_price
+        export_credit = export_credit_forecast[t] if export_credit_forecast else 0.0
         pv_w = pv_forecast[t] * 1000 if t < len(pv_forecast) else 0
         pv_dc_w = pv_dc_forecast[t] * 1000 if t < len(pv_dc_forecast) else 0
         consumption_w = (
@@ -778,6 +818,7 @@ def run_dp(
                     battery_config=battery_config,
                     pv_dc_production_w=pv_dc_w,
                     arbitrage_cost_per_kwh=arbitrage_cost_per_kwh,
+                    export_credit_per_kwh=export_credit,
                     charge_eff=cost_charge_eff[action_w],
                     discharge_eff=cost_discharge_eff[action_w],
                 )
@@ -806,6 +847,7 @@ def run_dp(
                         battery_config=battery_config,
                         pv_dc_production_w=pv_dc_w,
                         arbitrage_cost_per_kwh=arbitrage_cost_per_kwh,
+                        export_credit_per_kwh=export_credit,
                     )
                     total_cost = step_cost + V[t + 1][min_soc_idx]
                     if total_cost < best_cost:
@@ -830,6 +872,7 @@ def run_dp(
                         battery_config=battery_config,
                         pv_dc_production_w=pv_dc_w,
                         arbitrage_cost_per_kwh=arbitrage_cost_per_kwh,
+                        export_credit_per_kwh=export_credit,
                     )
                     total_cost = step_cost + V[t + 1][n_soc_states - 1]
                     if total_cost < best_cost:
@@ -872,6 +915,7 @@ def forward_pass(
     discharge_eff_curve_override=None,
     *,
     arbitrage_cost_per_kwh,
+    export_credit_forecast=None,
 ):
     """Execute the forward pass via V-table re-evaluation at the actual continuous SoC.
 
@@ -939,6 +983,7 @@ def forward_pass(
         time_step_hours = step_durations_hours[t]
         grid_price = price_forecast[t] if t < len(price_forecast) else 0.0
         feed_in_price = feed_in_forecast[t] if t < len(feed_in_forecast) else grid_price
+        export_credit = export_credit_forecast[t] if export_credit_forecast else 0.0
         pv_w = pv_forecast[t] * 1000 if t < len(pv_forecast) else 0.0
         pv_dc_w = pv_dc_forecast[t] * 1000 if t < len(pv_dc_forecast) else 0.0
         consumption_w = (
@@ -1020,6 +1065,7 @@ def forward_pass(
                 battery_config=battery_config,
                 pv_dc_production_w=pv_dc_w,
                 arbitrage_cost_per_kwh=arbitrage_cost_per_kwh,
+                export_credit_per_kwh=export_credit,
                 charge_eff=cost_charge_eff[action_w],
                 discharge_eff=cost_discharge_eff[action_w],
             )
@@ -1052,6 +1098,7 @@ def forward_pass(
                     battery_config=battery_config,
                     pv_dc_production_w=pv_dc_w,
                     arbitrage_cost_per_kwh=arbitrage_cost_per_kwh,
+                    export_credit_per_kwh=export_credit,
                 )
                 total_cost = step_cost + V[t + 1][min_soc_idx]
                 if total_cost < best_cost:
@@ -1078,6 +1125,7 @@ def forward_pass(
                     battery_config=battery_config,
                     pv_dc_production_w=pv_dc_w,
                     arbitrage_cost_per_kwh=arbitrage_cost_per_kwh,
+                    export_credit_per_kwh=export_credit,
                 )
                 total_cost = step_cost + V[t + 1][n_soc_states - 1]
                 if total_cost < best_cost:
@@ -1229,6 +1277,7 @@ def _calculate_schedule_total_cost(
     degradation_cost_per_kwh: float,
     terminal_price: float,
     pv_dc_forecast: list[float] | None = None,
+    export_credit_forecast: list[float] | None = None,
 ) -> float:
     """Calculate total cost for the final post-processed schedule.
 
@@ -1261,6 +1310,9 @@ def _calculate_schedule_total_cost(
             battery_config=battery_config,
             pv_dc_production_w=(pv_dc_forecast[t] if t < len(pv_dc_forecast) else 0.0)
             * 1000,
+            export_credit_per_kwh=(
+                export_credit_forecast[t] if export_credit_forecast else 0.0
+            ),
         )
 
     final_soc_kwh = soc_schedule_kwh[-1] if soc_schedule_kwh else 0.0
@@ -1298,6 +1350,7 @@ def _filter_oscillations(
     cost_discharge_curve: EfficiencyCurve | None = None,
     max_charge_power_kw: float = 0.0,
     max_discharge_power_kw: float = 0.0,
+    export_credit_forecast: list[float] | None = None,
 ) -> tuple[list[float], list[str], list[float]]:
     """Filter out unprofitable oscillations from the schedule.
 
@@ -1325,6 +1378,7 @@ def _filter_oscillations(
         pv_forecast: PV production forecast in kW (optional)
         consumption_forecast: Consumption forecast in kW (optional)
         feed_in_forecast: Feed-in price forecast in EUR/kWh (optional)
+        export_credit_forecast: Extra value per kWh of battery export (optional)
 
     Returns:
         Filtered (power_schedule, mode_schedule, soc_schedule)
@@ -1396,9 +1450,11 @@ def _filter_oscillations(
         total_kw = to_self_kw + to_export_kw
         if total_kw <= 0:
             return price_forecast[timestep]
+        export_price = feed_in_forecast[timestep]
+        if export_credit_forecast:
+            export_price += export_credit_forecast[timestep]
         return (
-            to_self_kw * price_forecast[timestep]
-            + to_export_kw * feed_in_forecast[timestep]
+            to_self_kw * price_forecast[timestep] + to_export_kw * export_price
         ) / total_kw
 
     # Lookahead window: use the full interval step (index 1), not the partial
@@ -1651,6 +1707,7 @@ def post_process(
     pv_dc_forecast=None,
     charge_eff_curve_override=None,
     discharge_eff_curve_override=None,
+    export_credit_forecast=None,
 ):
     """Apply the integration's post-DP pipeline to a forward-pass schedule.
 
@@ -1691,6 +1748,7 @@ def post_process(
             degradation_cost_per_kwh=degradation_cost,
             terminal_price=terminal_price,
             pv_dc_forecast=pv_dc if pv_dc is not None else [0.0] * n_steps,
+            export_credit_forecast=export_credit_forecast,
         )
 
     raw_total = _price(power_schedule_kw, soc_schedule_kwh)
@@ -1738,6 +1796,7 @@ def post_process(
         cost_discharge_curve=cost_discharge_curve,
         max_charge_power_kw=battery.max_charge_power_kw,
         max_discharge_power_kw=battery.max_discharge_power_kw,
+        export_credit_forecast=export_credit_forecast,
     )
     if _price(osc_power, osc_soc) + _deficit_surcharge(osc_soc) <= raw_objective:
         power_schedule_kw, mode_schedule, soc_schedule_kwh = (
@@ -2221,6 +2280,8 @@ def main():
 
     n_steps = len(price_forecast)
     pv_dc_forecast = [0.0] * n_steps
+    # Storage tax credit as the integration gave it to the DP, None without one
+    export_credit_forecast = sched.get("export_credit_forecast")
 
     # PV curtailment override (mirrors the coordinator's PV Curtailed switch)
     if args.pv_curtailed:
@@ -2324,6 +2385,7 @@ def main():
         pv_dc_forecast=pv_dc_forecast,
         charge_eff_curve_override=charge_eff_curve_override,
         discharge_eff_curve_override=discharge_eff_curve_override,
+        export_credit_forecast=export_credit_forecast,
     )
 
     print(
@@ -2352,6 +2414,7 @@ def main():
         power_step_w=power_step_w,
         charge_eff_curve_override=charge_eff_curve_override,
         discharge_eff_curve_override=discharge_eff_curve_override,
+        export_credit_forecast=export_credit_forecast,
         arbitrage_cost_per_kwh=max(0.0, min_price_spread) / 2.0,
     )
 
@@ -2384,6 +2447,7 @@ def main():
         pv_dc_forecast=pv_dc_forecast,
         charge_eff_curve_override=charge_eff_curve_override,
         discharge_eff_curve_override=discharge_eff_curve_override,
+        export_credit_forecast=export_credit_forecast,
     )
     n_filtered = sum(1 for a, b in zip(raw_mode_schedule, mode_schedule) if a != b)
     print(

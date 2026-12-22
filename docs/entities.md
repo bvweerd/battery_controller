@@ -25,7 +25,7 @@ registry.
 | State of Charge *[Name]* | % | Per battery |
 | Total Battery Power | kW | Measured power of all batteries |
 | Shadow Price of Storage | EUR/kWh | [Value of one more kWh](algorithm.md#8-shadow-price) in the battery now. Usable as a threshold in your own automations |
-| Estimated Savings | EUR | Benefit of the **current plan** over its horizon, compared with no battery action. Recalculated every run, so not a running total. Attributes: `baseline_cost`, `optimized_cost` |
+| Estimated Savings | EUR | Benefit of the **current plan** over its horizon, compared with no battery action. Recalculated every run, so not a running total. Attributes: `baseline_cost`, `optimized_cost`, and with a [storage tax credit](configuration.md#storage-tax-credit) `storage_tax_credit` (estimate in EUR) and `grid_energy_share` |
 
 ### Forecast
 
