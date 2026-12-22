@@ -93,6 +93,7 @@ nav:
       - How it works: how-it-works.md
       - Optimization algorithm: algorithm.md
       - Efficiency curves: efficiency-curves.md
+      - Verifying a curve: efficiency-analysis-from-db.md
   - Getting help:
       - FAQ: faq.md
       - Troubleshooting: troubleshooting.md
