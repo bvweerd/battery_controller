@@ -36,6 +36,7 @@ from .const import (
     MODE_ZERO_GRID,
     PRICE_CHANGE_REOPTIMIZE_ABS_EUR,
     PRICE_CHANGE_REOPTIMIZE_THRESHOLD,
+    PRICE_SENSOR_GRACE_S,
     SETPOINT_STABLE_THRESHOLD_KW,
     WATCHDOG_INTERVAL_S,
 )
@@ -942,21 +943,35 @@ class OptimizationCoordinator(FailSafeControl):
                         },
                     ) from e
             else:
-                # Sensor unavailable and no model data — create a repair issue
-                _LOGGER.error(
-                    "OptimizationCoordinator: Price sensor '%s' not available and "
-                    "no historical price model data yet.",
-                    self._price_sensor,
-                )
-                ir.async_create_issue(
-                    self.hass,
-                    DOMAIN,
-                    "price_sensor_unavailable",
-                    is_fixable=False,
-                    severity=ir.IssueSeverity.WARNING,
-                    translation_key="price_sensor_unavailable",
-                    translation_placeholders={"sensor": self._price_sensor},
-                )
+                # Sensor unavailable and no model data. Right after a restart that
+                # is normal: many price sensors load later than this integration.
+                # Only an outage that lasts is worth a repair issue.
+                now = dt_util.utcnow()
+                if self._price_missing_since is None:
+                    self._price_missing_since = now
+                if now - self._price_missing_since < timedelta(
+                    seconds=PRICE_SENSOR_GRACE_S
+                ):
+                    _LOGGER.info(
+                        "Waiting for price sensor '%s'; no historical price model "
+                        "data yet",
+                        self._price_sensor,
+                    )
+                else:
+                    _LOGGER.error(
+                        "OptimizationCoordinator: Price sensor '%s' not available and "
+                        "no historical price model data yet.",
+                        self._price_sensor,
+                    )
+                    ir.async_create_issue(
+                        self.hass,
+                        DOMAIN,
+                        "price_sensor_unavailable",
+                        is_fixable=False,
+                        severity=ir.IssueSeverity.WARNING,
+                        translation_key="price_sensor_unavailable",
+                        translation_placeholders={"sensor": self._price_sensor},
+                    )
                 self._last_failure_reason = (
                     f"Price sensor '{self._price_sensor}' not available"
                 )
@@ -968,6 +983,7 @@ class OptimizationCoordinator(FailSafeControl):
                 )
 
         # Price forecast obtained successfully — clear any prior repair issue
+        self._price_missing_since = None
         ir.async_delete_issue(self.hass, DOMAIN, "price_sensor_unavailable")
 
         # Get feed-in price forecast

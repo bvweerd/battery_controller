@@ -341,6 +341,9 @@ SOC_MAX_AGE_S = 900.0
 # optimizer runs it requests itself.
 WATCHDOG_INTERVAL_S = 60.0
 WATCHDOG_RETRY_S = 300.0
+# How long the price sensor may be missing before it becomes a repair issue.
+# After a restart many price sensors load later than this integration.
+PRICE_SENSOR_GRACE_S = 300.0
 WEATHER_STALE_AFTER_MINUTES = 120.0  # minutes — weather data older than this is treated as stale (4 missed updates)
 # Plausibility ceiling for a learned hourly consumption sample, in kW.
 # An hourly statistics "change" equals the average power over that hour, so a

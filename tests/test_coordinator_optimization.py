@@ -27,6 +27,7 @@ from custom_components.battery_controller.const import (
     MODE_HYBRID,
     MODE_MANUAL,
     MODE_ZERO_GRID,
+    PRICE_SENSOR_GRACE_S,
 )
 from custom_components.battery_controller.coordinator_optimization import (
     OptimizationCoordinator,
@@ -1611,9 +1612,12 @@ async def test_run_optimization_no_price_sensor_raises(hass, monkeypatch):
 async def test_run_optimization_price_sensor_unavailable_creates_issue(
     hass, monkeypatch
 ):
-    """Unavailable price sensor without model data raises UpdateFailed and creates an issue."""
+    """A price sensor that stays away without model data becomes a repair issue."""
 
     coord = _make_coordinator(hass)
+    coord._price_missing_since = dt_util.utcnow() - timedelta(
+        seconds=PRICE_SENSOR_GRACE_S
+    )
     coord.forecast_coordinator.data = {
         "pv_forecast_kw": [0.0],
         "consumption_forecast_kw": [0.5],

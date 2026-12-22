@@ -23,6 +23,8 @@ logger:
 - What is the **Optimization Status** sensor? `failed` means there is an error in **Settings →
   System → Logs**.
 - Does the [price sensor](installation.md#verifying-your-price-sensor) have a forecast?
+  A price sensor may load up to 5 minutes after a restart before a repair message appears;
+  the message goes away by itself once there is a price.
 
 ## The battery is not charging or discharging as expected
 
