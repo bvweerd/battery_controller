@@ -10,11 +10,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from custom_components.battery_controller import const
+from custom_components.battery_controller.__init__ import BatteryControllerData
 from custom_components.battery_controller.diagnostics import (
     TO_REDACT,
     async_get_config_entry_diagnostics,
 )
-from custom_components.battery_controller.__init__ import BatteryControllerData
 
 
 def test_every_sensor_config_key_is_redacted() -> None:

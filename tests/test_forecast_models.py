@@ -2,19 +2,19 @@
 
 import logging
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from homeassistant.util import dt as dt_util
 
 from custom_components.battery_controller.const import MAX_PLAUSIBLE_CONSUMPTION_KW
 from custom_components.battery_controller.forecast_models import (
-    PVForecastModel,
     ConsumptionForecastModel,
     NetLoadForecast,
     PriceForecastModel,
+    PVForecastModel,
 )
 from custom_components.battery_controller.helpers import resample_forecast
-from homeassistant.util import dt as dt_util
 
 
 class TestPVForecastModel:
@@ -747,12 +747,11 @@ class TestConsumptionForecastModelGetCurrentConsumption:
 
     def test_seasonal_pattern_used_in_current(self, hass):
         """get_current_consumption uses seasonal pattern when available."""
+        import custom_components.battery_controller.forecast_models as fm_mod
         from custom_components.battery_controller.forecast_models import (
             ConsumptionForecastModel,
             _get_season,
         )
-
-        import custom_components.battery_controller.forecast_models as fm_mod
 
         model = ConsumptionForecastModel(hass=hass, base_consumption_kw=0.5)
         fake_now = datetime(2024, 6, 15, 10, 0, 0)
@@ -766,11 +765,10 @@ class TestConsumptionForecastModelGetCurrentConsumption:
 
     def test_hourly_pattern_used_in_current(self, hass):
         """get_current_consumption uses hourly pattern when seasonal absent."""
+        import custom_components.battery_controller.forecast_models as fm_mod
         from custom_components.battery_controller.forecast_models import (
             ConsumptionForecastModel,
         )
-
-        import custom_components.battery_controller.forecast_models as fm_mod
 
         model = ConsumptionForecastModel(hass=hass, base_consumption_kw=0.5)
         fake_now = datetime(2024, 6, 15, 10, 0, 0)

@@ -218,10 +218,10 @@ class ConsumptionForecastModel:
             return
 
         try:
-            from homeassistant.components.recorder.util import get_instance  # type: ignore[attr-defined, unused-ignore]
             from homeassistant.components.recorder.statistics import (
                 statistics_during_period,
             )
+            from homeassistant.components.recorder.util import get_instance  # type: ignore[attr-defined, unused-ignore]
 
             end_time = dt_util.utcnow()
             start_time = end_time - timedelta(days=self.history_days)
@@ -617,10 +617,10 @@ class PriceForecastModel:
             return
 
         try:
-            from homeassistant.components.recorder.util import get_instance  # type: ignore[attr-defined, unused-ignore]
             from homeassistant.components.recorder.statistics import (
                 statistics_during_period,
             )
+            from homeassistant.components.recorder.util import get_instance  # type: ignore[attr-defined, unused-ignore]
 
             end_time = dt_util.utcnow()
             start_time = end_time - timedelta(days=self.history_days)
@@ -631,6 +631,7 @@ class PriceForecastModel:
             if self._entry_id:
                 try:
                     from homeassistant.helpers import entity_registry as er
+
                     from .const import DOMAIN
 
                     ent_reg = er.async_get(self.hass)

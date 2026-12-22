@@ -14,11 +14,12 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "simulate"))
 
+import simulate_diagnostics as sim  # noqa: E402
+
 from custom_components.battery_controller.battery_model import BatteryConfig  # noqa: E402
 from custom_components.battery_controller.optimizer import (  # noqa: E402
     optimize_battery_schedule,
 )
-import simulate_diagnostics as sim  # noqa: E402
 
 
 def curve_str(points):

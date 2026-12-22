@@ -125,20 +125,22 @@ The coordinator stores one file per battery per direction:
 import json, statistics as stats
 
 files = {
-    'marstek_charge': '...charge_eff',
-    'marstek_discharge': '...discharge_eff',
+    "marstek_charge": "...charge_eff",
+    "marstek_discharge": "...discharge_eff",
 }
 for label, fname in files.items():
     with open(fname) as f:
         d = json.load(f)
-    data = d['data']
-    samples = data.get('samples', [])
-    corr = data.get('correction')
-    schema = data.get('schema', 'raw_ratio')
-    print(f'{label}: correction={corr:.4f}, n={len(samples)}, schema={schema}')
+    data = d["data"]
+    samples = data.get("samples", [])
+    corr = data.get("correction")
+    schema = data.get("schema", "raw_ratio")
+    print(f"{label}: correction={corr:.4f}, n={len(samples)}, schema={schema}")
     if samples:
-        print(f'  mean={stats.mean(samples):.4f}, '
-              f'min={min(samples):.3f}, max={max(samples):.3f}')
+        print(
+            f"  mean={stats.mean(samples):.4f}, "
+            f"min={min(samples):.3f}, max={max(samples):.3f}"
+        )
 ```
 
 ### Schema interpretation
