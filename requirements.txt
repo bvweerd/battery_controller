@@ -5,4 +5,4 @@ syrupy
 # Test-only: pytest-homeassistant-custom-component patches
 # habluetooth.util.recover_adapter, which habluetooth 10 removed. Without the
 # cap every test fails at fixture setup. Drop it once the plugin has caught up.
-habluetooth<10
+habluetooth<10; python_version >= "3.14"
