@@ -8,7 +8,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -63,6 +63,10 @@ else:
     import voluptuous as vol
 
 _LOGGER = logging.getLogger(__name__)
+
+# A TypedDict before Home Assistant 2026.12, a dataclass from then on. Type
+# checkers accept expanding a plain dict only for the latter.
+_new_device_info = cast("Callable[..., DeviceInfo]", DeviceInfo)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -270,8 +274,8 @@ def _link_to_hub(
     dict because ``DeviceInfo`` is a dataclass from Home Assistant 2026.12 on.
     """
     if hub_device_id is not None and "via_device_id" in DeviceInfo.__annotations__:
-        return DeviceInfo(**info, via_device_id=hub_device_id)
-    return DeviceInfo(**info, via_device=hub)
+        return _new_device_info(**info, via_device_id=hub_device_id)
+    return _new_device_info(**info, via_device=hub)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -354,7 +358,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "model": "Battery Optimization Controller",
         "sw_version": _MANIFEST.get("version", "unknown"),
     }
-    device = DeviceInfo(**hub_info)
+    device = _new_device_info(**hub_info)
     # Register the hub first: children link to it by registry id where the
     # running Home Assistant supports that (see _link_to_hub).
     hub_device_id: str | None = None
