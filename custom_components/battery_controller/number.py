@@ -25,6 +25,7 @@ from .const import (
     DEFAULT_MAX_DISCHARGE_POWER_KW,
     DEFAULT_MIN_PRICE_SPREAD,
     DEFAULT_ZERO_GRID_DEADBAND_W,
+    MODE_MANUAL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -180,6 +181,18 @@ class ManualPowerSetpointNumber(BatteryControllerNumber):
     _attr_native_step = 100.0
     _attr_native_unit_of_measurement = "W"
     _attr_mode = NumberMode.BOX
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Store the setpoint and command it right away in manual mode.
+
+        The real-time loop would pick it up by itself, but it only exists with
+        grid sensors; without them the old power kept running until the next
+        optimizer run.
+        """
+        await super().async_set_native_value(value)
+        coordinator = self._entry.runtime_data.optimization_coordinator
+        if coordinator is not None and coordinator.control_mode == MODE_MANUAL:
+            await coordinator.async_request_refresh()
 
     @property
     def native_min_value(self) -> float:

@@ -892,8 +892,8 @@ def test_get_realtime_grid_w_all_sensors_unavailable_returns_none(hass):
     assert coord._get_realtime_grid_w() is None
 
 
-def test_get_realtime_grid_w_partial_unavailable_uses_available(hass):
-    """One readable sensor is enough for a (partial) grid reading."""
+def test_get_realtime_grid_w_partial_unavailable_returns_none(hass):
+    """Half a meter is not a grid reading: 200 W export may be 3 kW import."""
     coord = _make_coordinator(hass)
     coord._power_consumption_sensors = ["sensor.consumption"]
     coord._power_production_sensors = ["sensor.production"]
@@ -901,7 +901,7 @@ def test_get_realtime_grid_w_partial_unavailable_uses_available(hass):
     hass.states.async_set("sensor.consumption", "unavailable")
     hass.states.async_set("sensor.production", "200", {"unit_of_measurement": "W"})
 
-    assert coord._get_realtime_grid_w() == pytest.approx(-200.0)
+    assert coord._get_realtime_grid_w() is None
 
 
 def test_find_stale_power_sensor_fresh_sensors(hass):
@@ -1270,8 +1270,8 @@ async def test_async_setup_with_power_sensors(hass):
 
     coord._price_model.async_update_pattern.assert_called_once()
     coord._feed_in_price_model.async_update_pattern.assert_called_once()
-    # price_model_refresh interval + realtime interval
-    assert len(registered_intervals) == 2
+    # price_model_refresh, watchdog and realtime intervals
+    assert len(registered_intervals) == 3
 
 
 @pytest.mark.asyncio
@@ -1672,6 +1672,7 @@ async def test_handle_realtime_update_no_data_returns_early(hass):
 async def test_handle_realtime_update_no_grid_returns_early(hass, monkeypatch):
     """_handle_realtime_update returns early when grid sensors unavailable."""
     coord = _make_coordinator(hass)
+    hass.states.async_set("sensor.test_soc", "50", {"unit_of_measurement": "%"})
     coord.data = {"control_action": {}}
     coord._last_result = MagicMock()
     coord.zero_grid_controller = MagicMock()
@@ -2095,6 +2096,7 @@ def test_get_manual_setpoint_w_with_entry(hass, monkeypatch):
 async def test_handle_realtime_update_stale_sensor_returns_early(hass, monkeypatch):
     """_handle_realtime_update returns early when power sensor is stale."""
     coord = _make_coordinator(hass)
+    hass.states.async_set("sensor.test_soc", "50", {"unit_of_measurement": "%"})
     coord._power_consumption_sensors = ["sensor.grid_w"]
     coord.data = {"control_action": {"target_power_kw": 1.0}}
     coord._last_result = MagicMock()
@@ -3372,12 +3374,12 @@ def test_grid_power_kw_sensor_converted(hass):
 
 
 def test_grid_power_unknown_unit_skipped(hass, caplog):
-    """A grid sensor with an unrecognized unit is skipped, not misread as W."""
+    """A grid sensor with an unrecognized unit is not misread as W."""
     coord = _make_coordinator(hass)
     coord._power_consumption_sensors = ["sensor.grid_mw", "sensor.grid_w"]
     hass.states.async_set("sensor.grid_mw", "2.0", {"unit_of_measurement": "MW"})
     hass.states.async_set("sensor.grid_w", "300", {"unit_of_measurement": "W"})
-    assert coord._get_realtime_grid_w() == pytest.approx(300.0)
+    assert coord._get_realtime_grid_w() is None
     assert "unexpected unit 'MW'" in caplog.text
     # Warning is emitted only once per sensor
     caplog.clear()
@@ -5538,6 +5540,7 @@ async def test_paused_optimizer_stands_down_cached_plan_without_realtime_loop(
 ):
     """With no real-time loop, a paused optimizer must not republish a charge."""
     coord = _make_coordinator(hass)
+    hass.states.async_set("sensor.test_soc", "50", {"unit_of_measurement": "%"})
     coord.data = {
         "control_action": {"target_power_w": 1200.0, "current_grid_w": 0.0},
         "battery_state": BatteryState(soc_kwh=5.0, soc_percent=50.0),

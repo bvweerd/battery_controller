@@ -90,8 +90,14 @@ raises the staleness limit that goes with it (twice the response time, and never
 
 - The integration marks entities unavailable when a coordinator fails to update. Check
   the logs for HTTP errors from open-meteo.com.
-- If the SoC sensor is unavailable, the optimizer falls back to the last known SoC. Check
-  that the SoC sensor entity is working correctly.
+- The switches and the **Control Mode** select stay available, so you can always pause the
+  optimizer or take over.
+
+## The setpoint stays at 0 W
+
+Check the `stand_down_reason` attribute of the **Optimization Status** sensor (disabled by
+default). It names the input that is missing; see
+[when the battery is stood down](inverter-control.md#when-the-battery-is-stood-down).
 
 ## The consumption forecast is far too low
 

@@ -59,7 +59,7 @@ All *disabled by default*.
 | Wind Speed | m/s | Current wind speed from open-meteo; logged to the recorder to train the price model |
 | Current Grid Power | kW | Measured grid exchange used by the zero-grid controller |
 | Control Mode | — | Active control mode (diagnostic mirror of the select entity) |
-| Optimization Status | — | Optimizer health: `ok`, `stale` (no successful run for two price periods, at least 30 min), `failed`, `disabled`, or `initializing` |
+| Optimization Status | — | Optimizer health: `ok`, `stale` (no successful run for two price periods, at least 30 min), `failed`, `disabled`, or `initializing`. The `stand_down_reason` attribute says why the battery is [held at 0 W](inverter-control.md#when-the-battery-is-stood-down) |
 
 !!! tip
     **Solar Irradiance** and **Wind Speed** feed the self-learning historical price model.

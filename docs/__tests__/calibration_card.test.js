@@ -22,6 +22,7 @@ const fs = require('fs');
 const path = require('path');
 
 const PAGE = path.join(__dirname, '..', 'analyzer', 'index.html');
+const SOURCE = path.join(__dirname, '..', 'analyzer', 'analyzer.js');
 
 const DIAGNOSTICS = {
   config_entry: { entry_id: 'e1', title: 't', data: {}, options: {}, subentries: {} },
@@ -81,7 +82,9 @@ describe('analyzer learned-calibration card', () => {
   beforeAll(() => {
     const markup = fs
       .readFileSync(PAGE, 'utf8')
-      .replace(/<script\b[^>]*src=["']https?:[^"']*["'][^>]*><\/script>/g, '');
+      .replace(/<script\b[^>]*src=["']https?:[^"']*["'][^>]*><\/script>/g, '')
+      .replace('<script src="analyzer.js"></script>',
+        () => `<script>${fs.readFileSync(SOURCE, 'utf8')}</script>`);
     document.open();
     document.write(markup);
     document.close();

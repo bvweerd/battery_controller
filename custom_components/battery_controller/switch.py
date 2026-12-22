@@ -78,6 +78,11 @@ class BatteryOptimizationSwitch(
         self._attr_unique_id = f"{entry.entry_id}_optimization_enabled"
         self._is_on = True
 
+    @property
+    def available(self) -> bool:
+        """Always usable: a failing optimizer is when one wants to pause it."""
+        return True
+
     async def async_added_to_hass(self) -> None:
         """Restore last known state on startup."""
         await super().async_added_to_hass()
@@ -101,10 +106,11 @@ class BatteryOptimizationSwitch(
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Disable optimization. The 15-min scheduler keeps running in the background."""
+        """Pause optimization and stand a running charge or discharge down."""
         _LOGGER.info("Disabling battery optimization")
         self._is_on = False
         self.coordinator.optimization_enabled = False
+        await self.coordinator.async_request_refresh()
         self.async_write_ha_state()
 
 
@@ -139,6 +145,11 @@ class PVCurtailmentSwitch(
         self._attr_device_info = device
         self._attr_unique_id = f"{entry.entry_id}_pv_curtailed"
         self._is_on = False
+
+    @property
+    def available(self) -> bool:
+        """Independent of whether the last optimizer run succeeded."""
+        return True
 
     async def async_added_to_hass(self) -> None:
         """Restore last known state on startup."""

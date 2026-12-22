@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Battery Controller Analyzer</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js" integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE" crossorigin="anonymous"></script>
 <style>
   .chart-container { position: relative; height: 260px; }
   .chart-container-lg { position: relative; height: 320px; }
@@ -336,7 +336,7 @@
       <label class="block"><span class="kv-label">Current SoC (kWh)</span>
         <input id="sp-soc-kwh" type="number" value="5" step="0.1" class="sim-input mt-0.5"></label>
       <label class="block"><span class="kv-label">Degradation cost (€/cycle)</span>
-        <input id="sp-degradation" type="number" value="0.04" step="0.01" class="sim-input mt-0.5"></label>
+        <input id="sp-degradation" type="number" value="0.42" step="0.01" class="sim-input mt-0.5"></label>
       <label class="block"><span class="kv-label">Min price spread (€/kWh)</span>
         <input id="sp-spread" type="number" value="0.05" step="0.01" class="sim-input mt-0.5"></label>
       <label class="block"><span class="kv-label">Step duration (hours) — 0.25 = 15 min, 1.0 = 60 min</span>
@@ -664,7 +664,7 @@ function renderSpreadAnalysis(bc, opts, prices) {
   const sqrtRte= Math.sqrt(rte);
   const usableKwh966 = ((bc.max_soc_kwh || 0) - (bc.min_soc_kwh || 0)) || 1;
   const degradCyc966 = opts.degradation_cost_per_cycle ?? opts.degradation_cost_per_kwh;
-  const degrad = degradCyc966 != null ? degradCyc966 / (2 * usableKwh966) : 0.04 / (2 * usableKwh966);
+  const degrad = degradCyc966 != null ? degradCyc966 / (2 * usableKwh966) : DEFAULT_DEGRADATION_COST_PER_CYCLE / (2 * usableKwh966);
   if (!prices || prices.length === 0) return;
   const minP   = Math.min(...prices);
   const maxP   = Math.max(...prices);
@@ -723,7 +723,7 @@ function renderProfitabilityTable(prices, feedInFc, pvFc, consumFc, powerKw, mod
   const sqrtRte= Math.sqrt(rte);
   const usableKwh1024 = ((bc.max_soc_kwh || 0) - (bc.min_soc_kwh || 0)) || 1;
   const degradCyc1024 = opts.degradation_cost_per_cycle ?? opts.degradation_cost_per_kwh;
-  const degrad = degradCyc1024 != null ? degradCyc1024 / (2 * usableKwh1024) : 0.04 / (2 * usableKwh1024);
+  const degrad = degradCyc1024 != null ? degradCyc1024 / (2 * usableKwh1024) : DEFAULT_DEGRADATION_COST_PER_CYCLE / (2 * usableKwh1024);
   // Absent from the config entry until the user changes it, so fall back to the
   // integration's default (DEFAULT_MIN_PRICE_SPREAD). Falling back to 0 reported a
   // zero arbitrage hurdle, and wrong break-evens with it, for untouched configs.
@@ -930,6 +930,8 @@ function renderDiagnostics(raw) {
     kv('Published setpoint', publishedSetpointKw !== null && !Number.isNaN(publishedSetpointKw) ? `${publishedSetpointKw.toFixed(3)} kW` : '—');
 
   // ── Coordinator status
+  const standDownHtml = opt.stand_down_reason
+    ? `<div class="mt-1 p-2 bg-red-50 border border-red-200 rounded text-xs text-red-700">⚠ Battery held at 0 W: ${opt.stand_down_reason.replace(/_/g, ' ')}</div>` : '';
   const failureHtml = opt.failure_reason
     ? `<div class="mt-1 p-2 bg-red-50 border border-red-200 rounded text-xs text-red-700">⚠ ${opt.failure_reason}</div>` : '';
   // Weather staleness: prefer the stale/age_minutes fields written at dump time;
@@ -956,7 +958,7 @@ function renderDiagnostics(raw) {
     ${kv('Optimization timestamp', opt.timestamp ? new Date(opt.timestamp).toLocaleString() : '—')}
     ${kv('GHI (irradiance)', fc.current_ghi_wm2 !== undefined ? `${fc.current_ghi_wm2} W/m²` : '—')}
     ${kv('Wind speed', fc.current_wind_speed_ms !== undefined ? `${fc.current_wind_speed_ms} m/s` : '—')}
-    ${failureHtml}`;
+    ${failureHtml}${standDownHtml}`;
 
   // Two kinds of value live in this panel and they are not interchangeable.
   // The PV/consumption rows are the FORECAST for the step now running (the
@@ -1084,7 +1086,7 @@ function renderDiagnostics(raw) {
     const feedInForDp = feedInFc || prices;
     const usableKwhDp = (cfg2.maxSocKwh - cfg2.minSocKwh) || 1;
     const degradCycleOpts = opts.degradation_cost_per_cycle ?? opts.degradation_cost_per_kwh;
-    const degradPerKwhDp = degradCycleOpts != null ? degradCycleOpts / (2 * usableKwhDp) : 0.04 / (2 * usableKwhDp);
+    const degradPerKwhDp = degradCycleOpts != null ? degradCycleOpts / (2 * usableKwhDp) : DEFAULT_DEGRADATION_COST_PER_CYCLE / (2 * usableKwhDp);
     const dp2 = runDP(cfg2, bs.soc_kwh || 5, prices, feedInForDp,
       pvFc.length ? pvFc : new Array(prices.length).fill(0),
       consumFc.length ? consumFc : new Array(prices.length).fill(0),
@@ -1497,7 +1499,9 @@ function runSimulator() {
 // ══════════════════════════════════════════════════════════════════
 function parseAndLoad(text) {
   try {
-    const json = JSON.parse(text);
+    // Diagnostics files come from other people's issue reports, and the page
+    // renders them through innerHTML.
+    const json = escapeHtmlDeep(JSON.parse(text));
     window._diagData = json;
     document.getElementById('parse-error').classList.add('hidden');
     renderDiagnostics(json);

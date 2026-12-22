@@ -7,6 +7,7 @@ from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from itertools import zip_longest
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -807,8 +808,15 @@ class ForecastCoordinator(DataUpdateCoordinator):
 
         # Consumption forecast via net_load_model (dummy PV so result = pure
         # consumption); the model works in hourly buckets, expanded to steps.
-        _, consumption_hourly, _ = self.net_load_model.forecast(radiation_forecast)
-        consumption_forecast = _expand(consumption_hourly)
+        # It takes its length from the radiation series, which a weather outage
+        # shortens by the hour; consumption does not depend on the weather, so
+        # it keeps its full horizon instead of ending up as a flat default.
+        _, consumption_hourly, _ = self.net_load_model.forecast(
+            [*radiation_forecast, *[0.0] * (48 - len(radiation_forecast))]
+        )
+        consumption_forecast = [
+            value for value in consumption_hourly for _ in range(steps_per_hour)
+        ][offset_steps:]
 
         # Temperature forecast for PV derating (P2.2): pass if available
         temp_for_pv = temperature_steps if temperature_steps else None
@@ -887,7 +895,12 @@ class ForecastCoordinator(DataUpdateCoordinator):
             for p, dc in zip(pv_forecast, pv_dc_forecast)
         ]
         net_load_forecast = [
-            c - p for c, p in zip(consumption_forecast, total_pv_forecast)
+            c - p
+            for c, p in zip_longest(
+                consumption_forecast,
+                total_pv_forecast[: len(consumption_forecast)],
+                fillvalue=0.0,
+            )
         ]
 
         # Derive current values from forecast (first element = current step)

@@ -9,6 +9,21 @@ const POWER_STEP_W           = 100;
 const MAX_SOC_STATES         = 1000;
 const DC_TO_AC_EFF           = 0.96;
 const MIN_PV_SURPLUS_KW      = 0.05;
+// Mirrors const.py: applied when the config entry carries no explicit value.
+const DEFAULT_DEGRADATION_COST_PER_CYCLE = 0.42;
+
+// Escape every string in parsed JSON, keys included, for use in innerHTML.
+function escapeHtmlDeep(value) {
+  if (typeof value === 'string') {
+    return value.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  }
+  if (Array.isArray(value)) return value.map(escapeHtmlDeep);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [escapeHtmlDeep(k), escapeHtmlDeep(v)]));
+  }
+  return value;
+}
 const POWER_IDLE_THRESHOLD_W = 1.0;
 const MIN_CYCLE_KWH          = 0.2;
 
@@ -981,7 +996,7 @@ function generateTips(d) {
   const degradCycle780 = opts.degradation_cost_per_cycle ?? opts.degradation_cost_per_kwh;
   // Per-cycle → per-kWh: a full cycle is 2 × usable kWh of throughput
   // (charge + discharge), matching the coordinator's conversion.
-  const degrad  = degradCycle780 != null ? degradCycle780 / (2 * usableKwh780) : 0.04 / (2 * usableKwh780);
+  const degrad  = degradCycle780 != null ? degradCycle780 / (2 * usableKwh780) : DEFAULT_DEGRADATION_COST_PER_CYCLE / (2 * usableKwh780);
   const spread  = opts.min_price_spread         || 0.05;
   const savings = opt.savings   || 0;
   const baseline= opt.baseline_cost || 0;
@@ -1297,6 +1312,8 @@ function generateTips(d) {
 // ── Node.js module export (ignored in browser) ─────────────────────
 if (typeof module !== 'undefined') {
   module.exports = {
+    DEFAULT_DEGRADATION_COST_PER_CYCLE,
+    escapeHtmlDeep,
     SOC_RES_WH, POWER_STEP_W, DC_TO_AC_EFF, MIN_PV_SURPLUS_KW, MIN_CYCLE_KWH,
     interpolateEfficiency,
     representativeEfficiency,

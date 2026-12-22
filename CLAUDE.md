@@ -30,7 +30,7 @@ Home Assistant custom integration that optimizes home battery charge/discharge s
 - **RTE split**: `charge_eff = discharge_eff = sqrt(RTE)` — ensures `charge × discharge = RTE`
 - **Oscillation filter**: Post-DP pass removes charge↔discharge pairs where spread < `(2×degradation + min_price_spread) / sqrt(RTE)`. Lookahead window is `max(2 h, usable_kWh / max_discharge_kW)`. The filtered schedule is only kept when it does not cost money (the arbitrage hurdle itself lives in the DP objective as `min_price_spread / 2` per kWh of commanded throughput).
 - **DC PV**: ~97% efficient (MPPT only); AC PV ~85% (through inverter). Excess DC goes to AC at 96%.
-- **SoC fallback**: If SoC sensor unavailable, last known SoC from previous run is used.
+- **Fail-safe**: A setpoint never outlives what justified it. `_stand_down_reason_for` in `coordinator_optimization.py` is the one place that decides (no SoC for 15 min, expired plan, no complete grid reading, paused optimizer) and `tests/test_fail_safe.py` covers each case. Never invent a reading, and never use a partial grid sum.
 
 ## After Every Code Change
 Always do the following after modifying any source file:
