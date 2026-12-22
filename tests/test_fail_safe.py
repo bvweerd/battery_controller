@@ -221,6 +221,26 @@ async def test_optimizer_run_sets_the_plan_expiry(optimization_run):
     assert h.coord._plan_valid_until == h.now + timedelta(hours=1)
 
 
+async def test_a_price_gap_does_not_extend_the_plan(optimization_run):
+    h = optimization_run()
+    h.prices = [0.10, 0.30]
+    h.price_start_times = [h.now, h.now + timedelta(hours=3)]
+    await h.run()
+    assert h.coord._plan_valid_until == h.now + timedelta(hours=1)
+
+
+async def test_a_run_that_stands_down_reports_idle(optimization_run):
+    """Optimal Mode kept saying "charging" next to a 0 W setpoint."""
+    h = optimization_run()
+    h.coord._optimization_enabled = False
+    h.result = h._result()
+    h.result.optimal_mode = ACTION_CHARGING
+    h.result.optimal_power_kw = 3.0
+    data = await h.run()
+    assert data["optimal_mode"] == ACTION_IDLE
+    assert data["optimal_power_kw"] == 0.0
+
+
 async def test_unexpected_optimizer_error_is_reported(hass, monkeypatch):
     coord = make_optimization_coordinator(hass)
     monkeypatch.setattr(
@@ -312,6 +332,19 @@ async def test_a_pack_without_soc_is_stopped_by_the_watchdog(rig):
     await r.watchdog()
     assert r.coord.data["battery_setpoints"] == {"bat1": 3.0, "bat2": 0.0}
     assert r.coord.data["optimal_mode"] == ACTION_CHARGING
+
+
+async def test_watchdog_does_not_record_a_split_it_does_not_publish(rig):
+    """The ledger would credit a battery that never got the command."""
+    r = rig(packs=("bat1", "bat2"))
+    r.command(ACTION_CHARGING, 3000.0, valid_h=5)
+    r.soc(80, "bat1")
+    r.soc(20, "bat2")
+    r.coord._record_dispatched_setpoints = MagicMock()
+    before = r.coord.data
+    await r.watchdog()
+    assert r.coord.data is before
+    r.coord._record_dispatched_setpoints.assert_not_called()
 
 
 async def test_a_pack_lost_during_a_run_queues_another_run(rig):

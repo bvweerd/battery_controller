@@ -1565,6 +1565,19 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         if target_w == 0.0:
             return
         if action.get("mode") in ("follow_schedule", "manual"):
+            state = self.get_current_battery_state()
+            limited_w = self.zero_grid_controller.calculate_battery_setpoint(
+                0.0, state.soc_kwh, target_w, action["mode"]
+            )
+            grid_w = self._get_realtime_grid_w()
+            cap_w = self.battery_config.max_grid_power_kw * 1000
+            over_cap = grid_w is not None and 0 < cap_w < abs(grid_w)
+            if (
+                limited_w == target_w
+                and not over_cap
+                and not self._excluded_battery_commanded()
+            ):
+                return  # and leave the split over the batteries alone
             new_data = self._data_with_action(self.data, action["mode"], target_w)
             new_data["optimal_mode"] = self.data.get("optimal_mode")
         elif self._excluded_battery_commanded():
@@ -1573,11 +1586,7 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             new_data = {**self.data, "battery_setpoints": setpoints}
         else:
             return
-        if (
-            new_data["control_action"]["target_power_w"] != target_w
-            or self._excluded_battery_commanded()
-        ):
-            self.async_set_updated_data(new_data)
+        self.async_set_updated_data(new_data)
 
     def _excluded_battery_commanded(self) -> bool:
         """Whether a battery without a usable SoC still has a setpoint."""
@@ -1647,6 +1656,7 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             limited_w,
             current_grid_w,
         )
+        action["grid_limited"] = True
         action["target_power_w"] = limited_w
         action["target_power_kw"] = limited_w / 1000
         if abs(limited_w) <= self.zero_grid_controller.config.deadband_w:
@@ -1829,7 +1839,9 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             return value
         if unit == "kW":
             return value * 1000
-        self._warn_unit_once(sensor_id, unit, "ignoring sensor")
+        self._warn_unit_once(
+            sensor_id, unit, "no grid reading, and no zero-grid control, without it"
+        )
         return None
 
     def _warn_unit_once(self, sensor_id: str, unit: str, action: str) -> None:
@@ -3851,11 +3863,8 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         controller_mode = self._resolve_controller_mode(
             effective_mode, current_grid, battery_state.power_kw * 1000
         )
-        self._plan_valid_until = (
-            step_starts[1]
-            if len(step_starts) > 1
-            else now_utc + timedelta(hours=step_durations_hours[0])
-        )
+        # Not the start of the next step: unpublished prices leave a gap there.
+        self._plan_valid_until = now_utc + timedelta(hours=step_durations_hours[0])
         self._watchdog_refresh_at = None
         realtime_control = self._realtime_control_enabled
         controller_grid_w = current_grid
@@ -3891,6 +3900,8 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             control_action["target_power_w"] = 0.0
             control_action["target_power_kw"] = 0.0
             control_action["action_mode"] = "zero_grid"
+            # The next run limits from the setpoint that was really commanded.
+            self.zero_grid_controller.reset_setpoint(0.0)
 
         _LOGGER.debug(
             "OptimizationCoordinator: Recording successful run at %s.",
@@ -3949,6 +3960,12 @@ class OptimizationCoordinator(DataUpdateCoordinator):
         )
         self._optimization_trigger_source = "unknown"
 
+        published_power = effective_power
+        if stand_down_reason:
+            published_power = 0.0
+        elif control_action.get("grid_limited"):
+            published_power = control_action["target_power_kw"]
+
         # Split combined setpoint across individual batteries
         combined_setpoint_kw = control_action["target_power_kw"]  # positive=charge
         battery_setpoints = self._split_setpoint(
@@ -3967,8 +3984,8 @@ class OptimizationCoordinator(DataUpdateCoordinator):
             "control_action": control_action,
             "battery_setpoints": battery_setpoints,
             "control_mode": self._control_mode,
-            "optimal_power_kw": effective_power,
-            "optimal_mode": effective_mode,
+            "optimal_power_kw": published_power,
+            "optimal_mode": ACTION_IDLE if stand_down_reason else effective_mode,
             "schedule_power_kw": result.optimal_power_kw,
             "schedule_mode": result.optimal_mode,
             "power_schedule_kw": result.power_schedule_kw,
