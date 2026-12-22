@@ -860,6 +860,11 @@ class OptimizationStatusSensor(BatteryControllerSensor):
     _key = "optimization_status"
 
     @property
+    def available(self) -> bool:
+        """Stay readable while the optimizer fails: this says why it does."""
+        return True
+
+    @property
     def native_value(self) -> str:
         """Return the native value of the sensor."""
         if self.coordinator.data is None:

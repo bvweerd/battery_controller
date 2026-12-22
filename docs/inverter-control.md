@@ -155,6 +155,9 @@ justified. The **Optimization Status** sensor gives the reason in its
 | `grid_sensors_unavailable` | Zero-grid control has had no complete grid reading for 60 s (or twice the response time, if longer). One missing power sensor makes the reading incomplete | All grid sensors report |
 | `optimizer_paused` | **Optimization Enabled** is off while a charge or discharge was planned | The switch is turned on |
 
+A sensor state that is not a number counts as no reading. Without a grid reading the SoC
+limits still apply, and `manual` mode keeps working while the optimizer fails.
+
 With several batteries, only the one without a SoC gets 0 W; the others carry on, and the
 optimizer plans with their capacity alone.
 
@@ -203,7 +206,8 @@ saving falls short of the forecast.
 If your connection is limited — a small fuse, or a dynamic grid tariff with a capacity
 component — set **Max grid power** in the advanced settings. The optimizer plans within
 it, and with grid power sensors the setpoint is also trimmed in real time when the house
-draws more than forecast. It only limits the battery: it does not discharge to shave a
+draws more than forecast. That takes a few updates (20-60 s at the default response time),
+so leave a margin below the fuse rating. It only limits the battery: it does not discharge to shave a
 peak the house causes on its own, and it does not replace a fuse.
 
 ---

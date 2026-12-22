@@ -73,6 +73,7 @@ class _Rig:
         )
         self.coord._last_result = MagicMock(optimal_mode=ACTION_IDLE)
         self.coord.async_request_refresh = AsyncMock()
+        self._setpoints: list[float] = []
         self.grid(0.0)
         for pack in packs:
             self.soc(50, pack)
@@ -129,6 +130,15 @@ class _Rig:
     async def tick(self) -> float:
         """One real-time tick; returns the published setpoint in W."""
         await self.coord._handle_realtime_update(self.now)
+        return self.setpoint_w
+
+    async def settle(self, house_w: float, *, lag: int = 0, ticks: int = 20) -> float:
+        """Run the loop with a battery that follows and a meter ``lag`` ticks behind."""
+        for _ in range(ticks):
+            self._setpoints.append(self.setpoint_w)
+            self.battery_w(self.setpoint_w)
+            self.grid(house_w + self._setpoints[max(-len(self._setpoints), -1 - lag)])
+            await self.tick()
         return self.setpoint_w
 
     async def watchdog(self) -> float:
@@ -276,6 +286,55 @@ async def test_a_pack_without_soc_leaves_the_fleet_to_the_others(rig):
     assert r.coord.battery_config.max_charge_power_kw == 10.0
 
 
+async def test_a_pack_without_soc_loses_its_running_setpoint(rig):
+    """The fleet target is unchanged, so the loop saw nothing to publish."""
+    r = rig(packs=("bat1", "bat2"))
+    r.command(ACTION_CHARGING, 3000.0, valid_h=5)
+    r.coord.data["battery_setpoints"] = {"bat1": 0.0, "bat2": 3.0}
+    r.soc("unavailable", "bat2")
+    r.advance(minutes=16)
+    r.soc(50, "bat1")
+    r.grid(3000)
+    await r.tick()
+    assert r.coord.data["battery_setpoints"] == {"bat1": 3.0, "bat2": 0.0}
+
+
+async def test_a_pack_without_soc_is_stopped_by_the_watchdog(rig):
+    r = rig(
+        packs=("bat1", "bat2"),
+        **{CONF_POWER_CONSUMPTION_SENSORS: [], CONF_POWER_PRODUCTION_SENSORS: []},
+    )
+    r.command(ACTION_CHARGING, 3000.0, valid_h=5)
+    r.coord.data["battery_setpoints"] = {"bat1": 0.0, "bat2": 3.0}
+    r.soc("unavailable", "bat2")
+    r.advance(minutes=16)
+    r.soc(50, "bat1")
+    await r.watchdog()
+    assert r.coord.data["battery_setpoints"] == {"bat1": 3.0, "bat2": 0.0}
+    assert r.coord.data["optimal_mode"] == ACTION_CHARGING
+
+
+async def test_a_pack_lost_during_a_run_queues_another_run(rig):
+    r = rig(packs=("bat1", "bat2"))
+    r.command(ACTION_CHARGING, 3000.0, valid_h=5)
+    r.coord._optimization_running = True
+    r.soc("unavailable", "bat2")
+    r.advance(minutes=16)
+    r.soc(50, "bat1")
+    r.coord.get_current_battery_state()
+    assert r.coord._pending_optimization
+
+
+@pytest.mark.parametrize("value", ["error", "none", ""])
+async def test_text_from_a_soc_sensor_is_not_a_reading(rig, value):
+    r = rig()
+    r.command(ACTION_CHARGING, 3000.0, valid_h=5)
+    r.set("sensor.bat1_soc", value, "")
+    r.advance(minutes=16)
+    r.grid(3000)
+    assert await r.tick() == 0.0
+
+
 async def test_nan_soc_in_kwh_is_not_read_as_the_fallback_percentage(rig):
     r = rig()
     r.coord.get_current_battery_state()
@@ -333,8 +392,27 @@ async def test_optimizer_run_does_not_balance_on_an_estimated_grid(optimization_
     h.coord._power_consumption_sensors = ["sensor.grid_import"]
     h.grid_w = None
     await h.run()
+    # A dropout holds the setpoint (zero error) before it stands down.
+    kwargs = h.coord.zero_grid_controller.get_control_action.call_args.kwargs
+    assert kwargs["mode"] == "zero_grid"
+    assert kwargs["current_grid_w"] == 0.0
+
+    h.coord._grid_missing_since -= timedelta(seconds=61)
+    await h.run()
     kwargs = h.coord.zero_grid_controller.get_control_action.call_args.kwargs
     assert kwargs["mode"] == ACTION_IDLE
+    assert h.coord.stand_down_reason == "grid_sensors_unavailable"
+
+
+async def test_soc_limit_still_applies_without_a_grid_reading(rig):
+    """A manual discharge used to run past the minimum until the next run."""
+    r = rig(control_mode=MODE_MANUAL, manual_power_setpoint_w=3000)
+    r.command("manual", -3000.0)
+    r.coord.data["control_action"]["mode"] = "manual"
+    r.set("sensor.grid_export", "unavailable", "W")
+    assert await r.tick() == -3000.0
+    r.soc(5)
+    assert await r.tick() == 0.0
 
 
 # -- grid connection cap ------------------------------------------------------
@@ -344,30 +422,34 @@ async def test_charge_is_trimmed_to_the_grid_connection(rig):
     """House load the forecast missed must not push the import over the cap."""
     r = rig(**{CONF_MAX_GRID_POWER_KW: 6.0})
     r.command(ACTION_CHARGING, 5000.0)
-    r.battery_w(5000)
-    r.grid(8000)  # the house itself draws 3 kW
-    assert await r.tick() == pytest.approx(3000.0)
+    assert await r.settle(house_w=3000) == pytest.approx(3000.0, abs=60)
+    assert await r.settle(house_w=1000) == pytest.approx(5000.0, abs=60)
 
-    r.battery_w(3000)
-    r.grid(4000)  # house back to 1 kW
-    assert await r.tick() == pytest.approx(5000.0)
+
+@pytest.mark.parametrize("lag", [0, 1])
+async def test_grid_cap_does_not_oscillate_on_a_slow_meter(rig, lag):
+    """Computing the house load from a lagging meter flips between 1 and 5 kW."""
+    r = rig(**{CONF_MAX_GRID_POWER_KW: 6.0})
+    r.command(ACTION_CHARGING, 5000.0)
+    await r.settle(house_w=3000, lag=lag)
+    for _ in range(6):
+        assert await r.settle(house_w=3000, lag=lag, ticks=1) == pytest.approx(
+            3000.0, abs=60
+        )
 
 
 async def test_discharge_is_trimmed_to_the_grid_connection(rig):
     r = rig(**{CONF_MAX_GRID_POWER_KW: 6.0})
     r.command("discharging", -5000.0)
-    r.battery_w(-5000)
-    r.grid(-8000)  # 3 kW of PV surplus on top of the battery
-    assert await r.tick() == pytest.approx(-3000.0)
+    # 3 kW of PV surplus on top of the battery
+    assert await r.settle(house_w=-3000) == pytest.approx(-3000.0, abs=60)
 
 
 async def test_grid_cap_never_reverses_the_battery(rig):
     """The cap limits what was asked for; it does not start peak shaving."""
     r = rig(**{CONF_MAX_GRID_POWER_KW: 6.0})
     r.command(ACTION_CHARGING, 5000.0)
-    r.battery_w(5000)
-    r.grid(13000)
-    assert await r.tick() == 0.0
+    assert await r.settle(house_w=8000) == 0.0
 
 
 # -- prices -------------------------------------------------------------------
@@ -383,6 +465,17 @@ def test_an_unpublished_price_does_not_move_the_later_ones(rig):
     )
     assert prices == [0.10, 0.30, 0.40]
     assert [(s - NOW).total_seconds() / 3600 for s in starts] == [0, 2, 3]
+
+
+def test_the_current_period_without_a_price_uses_the_state(rig):
+    """The plan starts now, so the 11:00 price must not be applied at 10:00."""
+    r = rig()
+    r.hass.states.async_set("sensor.price", "0.25", {"forecast": [None, 0.05, 0.40]})
+    prices, starts, _ = extract_price_forecast_with_timestamps(
+        r.hass.states.get("sensor.price")
+    )
+    assert prices == [0.25, 0.05, 0.40]
+    assert starts[0] == NOW
 
 
 # -- controls -----------------------------------------------------------------
@@ -420,6 +513,48 @@ async def test_manual_mode_stays_adjustable_while_paused(rig):
     assert data["control_action"]["target_power_w"] == -1000.0
 
 
+@pytest.mark.parametrize("paused", [True, False])
+async def test_leaving_manual_mode_stops_the_manual_setpoint(rig, paused):
+    """Neither a paused nor a failing optimizer replaces it."""
+    r = rig(
+        control_mode="follow_schedule",
+        **{CONF_POWER_CONSUMPTION_SENSORS: [], CONF_POWER_PRODUCTION_SENSORS: []},
+    )
+    r.command(ACTION_IDLE, -2000.0)
+    r.coord.data["control_action"]["mode"] = "manual"
+    if paused:
+        r.coord.optimization_enabled = False
+        r.coord.data = await r.coord._async_update_data()
+    else:
+        r.coord._run_optimization = AsyncMock(side_effect=UpdateFailed("x"))
+        with pytest.raises(UpdateFailed):
+            await r.coord._async_update_data()
+    assert r.setpoint_w == 0.0
+    assert r.coord.data["battery_setpoints"] == {"bat1": 0.0}
+
+
+async def test_manual_mode_works_while_the_optimizer_fails(rig):
+    r = rig(control_mode=MODE_MANUAL, manual_power_setpoint_w=1000)
+    r.command(ACTION_CHARGING, 3000.0)
+    r.coord._run_optimization = AsyncMock(side_effect=UpdateFailed("x"))
+    data = await r.coord._async_update_data()
+    assert data["control_action"]["target_power_w"] == -1000.0
+
+
+async def test_paused_manual_setpoint_respects_the_grid_cap(rig):
+    r = rig(
+        control_mode=MODE_MANUAL,
+        manual_power_setpoint_w=-5000,
+        zero_grid_enabled=False,
+        **{CONF_MAX_GRID_POWER_KW: 6.0},
+    )
+    r.command("manual", 0.0)
+    r.grid(3000)
+    r.coord.optimization_enabled = False
+    data = await r.coord._async_update_data()
+    assert data["control_action"]["target_power_w"] == pytest.approx(3000.0)
+
+
 def test_status_reports_a_failure_the_realtime_loop_papered_over():
     coord = MagicMock(
         last_update_success=True, last_failure_reason="boom", optimization_enabled=True
@@ -427,6 +562,8 @@ def test_status_reports_a_failure_the_realtime_loop_papered_over():
     sensor = OptimizationStatusSensor.__new__(OptimizationStatusSensor)
     sensor.coordinator = coord
     assert sensor.native_value == "failed"
+    coord.last_update_success = False
+    assert sensor.available
 
 
 async def test_update_failed_keeps_its_own_reason(hass, monkeypatch):

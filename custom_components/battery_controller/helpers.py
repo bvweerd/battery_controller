@@ -76,14 +76,17 @@ def _normalize_price_value(value: Any) -> float | None:
 
 
 def _prices_by_position(
-    entries: Sequence[Any], now: datetime, interval_minutes: int
+    entries: Sequence[Any], now: datetime, interval_minutes: int, state: State
 ) -> tuple[list[float], list[datetime]]:
     """Read a price list without timestamps, starting at the current period.
 
     The position in such a list is the only thing that says when a price
     applies, so an unpublished (None) entry is dropped together with its period
-    instead of moving every later price one period earlier.
+    instead of moving every later price one period earlier. The current period
+    cannot be dropped, the plan starts there; the sensor's state fills it.
     """
+    if entries and _normalize_price_value(entries[0]) is None:
+        entries = [_normalize_price_value(state.state), *entries[1:]]
     kept = [
         (price, start)
         for entry, start in zip(
@@ -476,7 +479,7 @@ def _extract_price_forecast_raw(
                 )
                 return interval_forecast, filled, detected_interval
         interval = _detect_interval_from_entries(forecast_attr)
-        forecast, starts = _prices_by_position(forecast_attr, now, interval)
+        forecast, starts = _prices_by_position(forecast_attr, now, interval, state)
         if forecast:
             return forecast, starts, interval
 
@@ -494,7 +497,7 @@ def _extract_price_forecast_raw(
                 )
                 return interval_forecast, filled, detected_interval
         interval = _detect_interval_from_entries(generic_forecast)
-        forecast, starts = _prices_by_position(generic_forecast, now, interval)
+        forecast, starts = _prices_by_position(generic_forecast, now, interval, state)
         if forecast:
             return forecast, starts, interval
 
@@ -504,7 +507,10 @@ def _extract_price_forecast_raw(
         raw_interval = _detect_interval_from_entries(_raw_ref)
         skip_index = _skip_index_since_local_midnight(now_local, raw_interval)
         forecast, starts = _prices_by_position(
-            [*raw_today_list[skip_index:], *raw_tomorrow_list], now, raw_interval
+            [*raw_today_list[skip_index:], *raw_tomorrow_list],
+            now,
+            raw_interval,
+            state,
         )
         if forecast:
             return forecast, starts, raw_interval
@@ -522,7 +528,7 @@ def _extract_price_forecast_raw(
         combined.extend(today_attr[skip_index:])
     if isinstance(tomorrow_attr, list):
         combined.extend(tomorrow_attr)
-    forecast, starts = _prices_by_position(combined, now, interval)
+    forecast, starts = _prices_by_position(combined, now, interval, state)
     if forecast:
         return forecast, starts, interval
 
