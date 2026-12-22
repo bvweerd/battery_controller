@@ -7,11 +7,13 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.battery_controller import async_setup_entry, async_unload_entry
 from custom_components.battery_controller.__init__ import (
     BatteryControllerData,
     _async_handle_reset_charge_efficiency_calibration,
+    _async_handle_reset_pv_calibration,
     _async_register_services,
     _link_to_hub,
     _update_listener,
@@ -456,6 +458,25 @@ async def test_reset_charge_efficiency_service_targets_requested_entry():
 
     runtime_1.optimization_coordinator.async_reset_charge_eff_calibration.assert_not_called()
     runtime_2.optimization_coordinator.async_reset_charge_eff_calibration.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "handler",
+    [
+        _async_handle_reset_charge_efficiency_calibration,
+        _async_handle_reset_pv_calibration,
+    ],
+)
+async def test_reset_action_rejects_an_unknown_entry(handler):
+    """A mistyped entry_id must not look like a successful reset."""
+    mock_hass = MagicMock()
+    mock_hass.config_entries.async_entries = MagicMock(return_value=[_make_entry()])
+    call = MagicMock()
+    call.data = {"entry_id": "does-not-exist"}
+
+    with pytest.raises(ServiceValidationError):
+        await handler(mock_hass, call)
 
 
 @pytest.mark.asyncio

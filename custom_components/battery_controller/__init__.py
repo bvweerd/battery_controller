@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 
@@ -156,27 +157,31 @@ def _subentry_snapshot(
     }
 
 
+def _requested_entries(hass: HomeAssistant, call: ServiceCall) -> list[ConfigEntry]:
+    """Return the entries an action applies to: the one named, or all of them.
+
+    Raises:
+        ServiceValidationError: The entry_id names no Battery Controller entry.
+    """
+    entries = hass.config_entries.async_entries(DOMAIN)
+    requested_entry_id = call.data.get(SERVICE_ENTRY_ID)
+    if requested_entry_id is None:
+        return entries
+    matched = [entry for entry in entries if entry.entry_id == requested_entry_id]
+    if not matched:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="unknown_entry_id",
+            translation_placeholders={"entry_id": requested_entry_id},
+        )
+    return matched
+
+
 async def _async_handle_reset_efficiency_calibration(
     hass: HomeAssistant, call: ServiceCall, direction: str
 ) -> None:
     """Reset charge- or discharge-efficiency calibration for one or more entries."""
-    requested_entry_id = call.data.get(SERVICE_ENTRY_ID)
-    entries = hass.config_entries.async_entries(DOMAIN)
-
-    matched = [
-        entry
-        for entry in entries
-        if requested_entry_id is None or entry.entry_id == requested_entry_id
-    ]
-    if not matched:
-        _LOGGER.warning(
-            "%s efficiency reset requested for unknown entry_id=%s",
-            direction.capitalize(),
-            requested_entry_id,
-        )
-        return
-
-    for entry in matched:
+    for entry in _requested_entries(hass, call):
         runtime_data = getattr(entry, "runtime_data", None)
         if runtime_data is None:
             _LOGGER.warning(
@@ -196,12 +201,13 @@ async def _async_handle_reset_pv_calibration(
     hass: HomeAssistant, call: ServiceCall
 ) -> None:
     """Reset every per-array PV forecast correction for one or more entries."""
-    requested_entry_id = call.data.get(SERVICE_ENTRY_ID)
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if requested_entry_id is not None and entry.entry_id != requested_entry_id:
-            continue
+    for entry in _requested_entries(hass, call):
         runtime_data = getattr(entry, "runtime_data", None)
         if runtime_data is None:
+            _LOGGER.warning(
+                "Skipping PV calibration reset for entry %s: runtime_data missing",
+                entry.entry_id,
+            )
             continue
         await runtime_data.forecast_coordinator.async_reset_pv_calibration()
 
