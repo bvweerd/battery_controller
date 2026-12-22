@@ -1378,3 +1378,12 @@ def test_fixed_feed_in_price_may_be_negative() -> None:
     )
 
     assert validated["advanced"]["fixed_feed_in_price"] == -0.1
+
+
+async def test_abandoned_setup_does_not_block_a_new_one(hass: HomeAssistant) -> None:
+    """Closing the browser tab leaves a flow behind; setup must still open."""
+    for _ in range(2):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "user"}
+        )
+        assert result["type"] == "form"

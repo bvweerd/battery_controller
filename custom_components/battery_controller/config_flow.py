@@ -748,7 +748,8 @@ class BatteryControllerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the initial setup."""
-        await self.async_set_unique_id(DOMAIN)
+        # A form left open in a closed browser tab must not block a new attempt.
+        await self.async_set_unique_id(DOMAIN, raise_on_progress=False)
         self._abort_if_unique_id_configured()
 
         errors: dict[str, str] = {}
