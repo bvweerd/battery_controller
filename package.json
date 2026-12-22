@@ -20,5 +20,10 @@
     "collectCoverageFrom": [
       "docs/analyzer/analyzer.js"
     ]
+  },
+  "overrides": {
+    "minimatch": "^11.0.21",
+    "glob": "^15.0.9",
+    "parse5": "^8.1.1"
   }
 }
