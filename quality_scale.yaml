@@ -1,13 +1,14 @@
 rules:
   # Bronze
   action-setup:
-    status: exempt
-    comment: No service actions registered.
+    status: todo
+    comment: The calibration reset actions are registered in async_setup_entry; the rule asks for async_setup.
   appropriate-polling:
     status: done
     comment: |
       DataUpdateCoordinator with appropriate intervals:
-      WeatherDataCoordinator 30 min, ForecastCoordinator 15 min, OptimizationCoordinator 15 min.
+      WeatherDataCoordinator 30 min, ForecastCoordinator 15 min. OptimizationCoordinator runs on
+      price periods and sensor changes, with a 60 min fallback.
   brands:
     status: done
   common-modules:
@@ -30,8 +31,8 @@ rules:
       requirements: [] in manifest.json. Only external dependency is aiohttp,
       used via HA's own async_get_clientsession — no extra PyPI packages.
   docs-actions:
-    status: exempt
-    comment: No service actions.
+    status: done
+    comment: docs/entities.md "Actions" describes the calibration reset actions.
   docs-conditions:
     status: exempt
     comment: No condition platform; the integration provides no conditions.
@@ -75,8 +76,8 @@ rules:
 
   # Silver
   action-exceptions:
-    status: exempt
-    comment: No service actions.
+    status: todo
+    comment: The calibration reset actions silently ignore an unknown entry_id.
   config-entry-unloading:
     status: done
     comment: |
@@ -91,8 +92,9 @@ rules:
   entity-unavailable:
     status: done
     comment: |
-      CoordinatorEntity automatically marks entities unavailable on coordinator failure
-      (last_update_success=False). Sensors without data return None as native_value.
+      CoordinatorEntity marks entities unavailable when the coordinator fails. The switches,
+      control mode and optimization status stay available on purpose, so that the user can
+      always pause the optimizer or take over.
   integration-owner:
     status: done
     comment: manifest.json codeowners — ["@bvweerd"].
@@ -110,11 +112,8 @@ rules:
   test-coverage:
     status: done
     comment: |
-      Total coverage 95.8% (855 tests). All modules covered; the floor is
-      enforced at 90% via fail_under in setup.cfg and CI reports the figure
-      per run. Lowest: coordinator_optimization.py 89%, __init__.py 88%,
-      switch.py 88% — the remaining gap is in price-extension branches and
-      error paths, not in the hybrid-mode hysteresis, which is covered.
+      About 96% in total. The floor is 90% (fail_under in setup.cfg); CI reports the
+      figure and the weakest files per run.
 
   # Gold
   devices:
@@ -173,8 +172,8 @@ rules:
   entity-disabled-by-default:
     status: done
     comment: |
-      _attr_entity_registry_enabled_default = False on weather sensors (GHI, wind),
-      schedule sensor and battery subentry diagnostic sensors.
+      _attr_entity_registry_enabled_default = False on the schedule, grid power, control mode,
+      optimization status and per-array forecast sensors.
   entity-translations:
     status: done
     comment: |
@@ -217,5 +216,5 @@ rules:
   strict-typing:
     status: done
     comment: |
-      mypy --strict passes with 0 errors across all 19 source files.
+      mypy --strict passes with 0 errors across all source files.
       strict = true set in setup.cfg.
