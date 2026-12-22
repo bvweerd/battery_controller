@@ -58,7 +58,7 @@
               "storage_tax_start": "Start date"
             },
             "data_description": {
-              "storage_tax_credit": "What your supplier pays or leaves out per kWh of grid energy fed back from the battery. The energy tax for 2027 is about 0.088 excluding VAT, or 0.106 including VAT. It is never added to the feed-in price, and solar energy does not get it. Needs a grid power sensor and a power sensor for every battery.",
+              "storage_tax_credit": "What your supplier pays or leaves out per kWh of grid energy fed back from the battery. The energy tax for 2027 is about 0.088 excluding VAT, or 0.106 including VAT. It is never added to the feed-in price, and solar energy does not get it. Needs a grid import power sensor and a power sensor for every battery.",
               "storage_tax_start": "First day your supplier applies the credit. Dates before 1 January 2027 count as 1 January 2027."
             }
           }
@@ -123,7 +123,7 @@
     },
     "storage_tax_not_measurable": {
       "title": "Storage tax credit is off: power sensors missing",
-      "description": "A storage tax credit is set, but the origin of the energy in the battery cannot be followed. Plans are made without the credit. Add a grid power sensor in the options and a power sensor to every battery, or set the credit to 0."
+      "description": "A storage tax credit is set, but the origin of the energy in the battery cannot be followed. Plans are made without the credit. Add a grid import power sensor in the options and a power sensor to every battery, or set the credit to 0."
     }
   },
   "options": {
@@ -185,7 +185,7 @@
               "storage_tax_start": "Start date"
             },
             "data_description": {
-              "storage_tax_credit": "What your supplier pays or leaves out per kWh of grid energy fed back from the battery. The energy tax for 2027 is about 0.088 excluding VAT, or 0.106 including VAT. It is never added to the feed-in price, and solar energy does not get it. Needs a grid power sensor and a power sensor for every battery.",
+              "storage_tax_credit": "What your supplier pays or leaves out per kWh of grid energy fed back from the battery. The energy tax for 2027 is about 0.088 excluding VAT, or 0.106 including VAT. It is never added to the feed-in price, and solar energy does not get it. Needs a grid import power sensor and a power sensor for every battery.",
               "storage_tax_start": "First day your supplier applies the credit. Dates before 1 January 2027 count as 1 January 2027."
             }
           }

@@ -16,7 +16,10 @@ from custom_components.battery_controller.const import (
     CONF_BATTERY_POWER_SENSOR,
     CONF_BATTERY_SOC_SENSOR,
     CONF_CAPACITY_KWH,
+    CONF_CHARGE_EFFICIENCY_CURVE,
+    CONF_DISCHARGE_EFFICIENCY_CURVE,
     CONF_POWER_CONSUMPTION_SENSORS,
+    CONF_POWER_PRODUCTION_SENSORS,
     CONF_STORAGE_TAX_CREDIT,
     CONF_STORAGE_TAX_START,
     DOMAIN,
@@ -197,6 +200,31 @@ async def test_blind_battery_keeps_the_calculated_content(
     assert tracker.grid_share == pytest.approx(1.0)
 
 
+async def test_efficiency_follows_the_measured_power(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, start
+) -> None:
+    """A battery filled from the grid stays all grid energy.
+
+    With the average of the curve the ledger would expect less than the SoC
+    shows, and count the difference as energy of unknown origin.
+    """
+    battery = {
+        CONF_CAPACITY_KWH: 5.0,
+        CONF_BATTERY_SOC_SENSOR: SOC,
+        CONF_BATTERY_POWER_SENSOR: POWER,
+        CONF_CHARGE_EFFICIENCY_CURVE: "0:0.3, 4:0.96",
+        CONF_DISCHARGE_EFFICIENCY_CURVE: "0:0.3, 4:0.96",
+    }
+    tracker = await start(battery_subentries=[("bat1", battery)])
+    soc = 10.0
+    for _ in range(4):
+        soc += 100 * 0.25 * 0.96 * 4 / 5
+        _publish(hass, grid_w=4000, battery_w=4000, soc=min(soc, 90))
+        await _pass(hass, freezer, 14.5)
+        await _pass(hass, freezer, 0.5)
+    assert tracker.grid_share == pytest.approx(1.0, abs=0.01)
+
+
 # --- on and off ----------------------------------------------------------------
 
 
@@ -212,6 +240,11 @@ async def test_off_by_default(hass: HomeAssistant) -> None:
     "missing",
     [
         {CONF_POWER_CONSUMPTION_SENSORS: []},
+        # An export meter never shows that the battery charges from the grid
+        {
+            CONF_POWER_CONSUMPTION_SENSORS: [],
+            CONF_POWER_PRODUCTION_SENSORS: ["sensor.export"],
+        },
         {"battery_subentries": [("bat1", {CONF_BATTERY_SOC_SENSOR: SOC})]},
     ],
 )
@@ -223,11 +256,16 @@ async def test_credit_is_off_when_the_origin_cannot_be_measured(
     tracker = _coordinator(hass, **missing).grid_share_tracker
     await tracker.async_start()
     assert not tracker.enabled
-    assert issues.async_get_issue(DOMAIN, ISSUE_NOT_MEASURABLE) is not None
+    issue_id = f"{ISSUE_NOT_MEASURABLE}_test-entry"
+    assert issues.async_get_issue(DOMAIN, issue_id) is not None
 
-    off = make_optimization_coordinator(hass).grid_share_tracker
-    await off.async_start()
-    assert issues.async_get_issue(DOMAIN, ISSUE_NOT_MEASURABLE) is None
+    # Another entry without a credit leaves the message of this one alone
+    other = make_optimization_coordinator(hass, entry_id="other").grid_share_tracker
+    await other.async_start()
+    assert issues.async_get_issue(DOMAIN, issue_id) is not None
+
+    await tracker.async_stop()
+    assert issues.async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_credit_waits_for_the_start_date(
@@ -258,7 +296,6 @@ async def test_run_plans_with_the_credit_only_when_enabled(
         seen.append((inputs, credit, share))
         result = h._result()
         result.export_credit_forecast = credit
-        result.current_export_credit = credit[0] * share
         return result
 
     monkeypatch.setattr(
@@ -282,5 +319,5 @@ async def test_run_plans_with_the_credit_only_when_enabled(
     assert inputs.feed_in_forecast == [0.07, 0.07]
     assert data["feed_in_price_forecast"] == [0.07, 0.07]
     assert data["current_feed_in_price"] == 0.07
-    assert data["current_export_credit"] == pytest.approx(0.05325)
+    assert data["current_export_credit"] == 0.1065
     assert data["grid_energy_share"] == pytest.approx(0.5)

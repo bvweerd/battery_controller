@@ -58,7 +58,7 @@
               "storage_tax_start": "Startdatum"
             },
             "data_description": {
-              "storage_tax_credit": "Wat je leverancier vergoedt of weglaat per kWh netstroom die de batterij teruglevert. De energiebelasting voor 2027 is ongeveer 0,088 exclusief btw, of 0,106 inclusief btw. De correctie komt nooit bij de terugleverprijs en geldt niet voor zonnestroom. Hiervoor zijn een vermogenssensor van het net en een vermogenssensor per batterij nodig.",
+              "storage_tax_credit": "Wat je leverancier vergoedt of weglaat per kWh netstroom die de batterij teruglevert. De energiebelasting voor 2027 is ongeveer 0,088 exclusief btw, of 0,106 inclusief btw. De correctie komt nooit bij de terugleverprijs en geldt niet voor zonnestroom. Hiervoor zijn een sensor voor afgenomen netvermogen en een vermogenssensor per batterij nodig.",
               "storage_tax_start": "Eerste dag waarop je leverancier de correctie toepast. Een datum vóór 1 januari 2027 telt als 1 januari 2027."
             }
           }
@@ -123,7 +123,7 @@
     },
     "storage_tax_not_measurable": {
       "title": "Belastingcorrectie voor opslag staat uit: vermogenssensoren ontbreken",
-      "description": "Er is een belastingcorrectie voor opslag ingesteld, maar de herkomst van de energie in de batterij is niet te volgen. De planning rekent zonder de correctie. Voeg een vermogenssensor van het net toe in de opties en een vermogenssensor bij elke batterij, of zet de correctie op 0."
+      "description": "Er is een belastingcorrectie voor opslag ingesteld, maar de herkomst van de energie in de batterij is niet te volgen. De planning rekent zonder de correctie. Voeg een sensor voor afgenomen netvermogen toe in de opties en een vermogenssensor bij elke batterij, of zet de correctie op 0."
     }
   },
   "options": {
@@ -185,7 +185,7 @@
               "storage_tax_start": "Startdatum"
             },
             "data_description": {
-              "storage_tax_credit": "Wat je leverancier vergoedt of weglaat per kWh netstroom die de batterij teruglevert. De energiebelasting voor 2027 is ongeveer 0,088 exclusief btw, of 0,106 inclusief btw. De correctie komt nooit bij de terugleverprijs en geldt niet voor zonnestroom. Hiervoor zijn een vermogenssensor van het net en een vermogenssensor per batterij nodig.",
+              "storage_tax_credit": "Wat je leverancier vergoedt of weglaat per kWh netstroom die de batterij teruglevert. De energiebelasting voor 2027 is ongeveer 0,088 exclusief btw, of 0,106 inclusief btw. De correctie komt nooit bij de terugleverprijs en geldt niet voor zonnestroom. Hiervoor zijn een sensor voor afgenomen netvermogen en een vermogenssensor per batterij nodig.",
               "storage_tax_start": "Eerste dag waarop je leverancier de correctie toepast. Een datum vóór 1 januari 2027 telt als 1 januari 2027."
             }
           }

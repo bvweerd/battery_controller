@@ -110,7 +110,7 @@ energy tax on energy that came from the grid, was stored in your battery and is 
 | Start date | 2027-01-01 | First day it applies. An earlier date counts as 1 January 2027 |
 
 - **Solar energy gets no credit**, and the credit is never part of the feed-in price.
-- It needs a **grid power sensor** and a **power sensor for every battery**, to follow where
+- It needs a **grid import power sensor** and a **power sensor for every battery**, to follow where
   the stored energy came from. Without them the credit stays off and a repair issue says so.
 - The battery only cycles more when the credit covers the losses, the wear and your
   **Minimum Price Spread**. See [the algorithm](algorithm.md#13-storage-tax-credit).

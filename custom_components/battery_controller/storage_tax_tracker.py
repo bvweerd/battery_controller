@@ -51,15 +51,19 @@ class GridShareTracker:
         self.credit_per_kwh = max(
             0.0, float(config.get(CONF_STORAGE_TAX_CREDIT, DEFAULT_STORAGE_TAX_CREDIT))
         )
+        entry_id = config.get("entry_id", "unknown")
         self.start_date = parse_start_date(config.get(CONF_STORAGE_TAX_START))
         self._store: Store[dict[str, Any]] = Store(
             coordinator.hass,
             1,
-            f"{DOMAIN}_{config.get('entry_id', 'unknown')}_storage_tax",
+            f"{DOMAIN}_{entry_id}_storage_tax",
         )
+        self._issue_id = f"{ISSUE_NOT_MEASURABLE}_{entry_id}"
         self._content = BatteryContent()
-        # kWh in the current quarter-hour
-        self._import = self._charge = self._discharge = 0.0
+        # kWh in the current quarter-hour: at the meter and the inverter...
+        self._import = self._charge = 0.0
+        # ...and in the battery
+        self._stored = self._drawn = 0.0
         self._sampled_at: datetime | None = None
         self._unsub: Callable[[], None] | None = None
 
@@ -80,13 +84,13 @@ class GridShareTracker:
             ir.async_create_issue(
                 hass,
                 DOMAIN,
-                ISSUE_NOT_MEASURABLE,
+                self._issue_id,
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=ISSUE_NOT_MEASURABLE,
             )
             return
-        ir.async_delete_issue(hass, DOMAIN, ISSUE_NOT_MEASURABLE)
+        ir.async_delete_issue(hass, DOMAIN, self._issue_id)
         if not wanted:
             return
         self._content = self._restore(await self._store.async_load())
@@ -98,12 +102,13 @@ class GridShareTracker:
 
     async def async_stop(self) -> None:
         """Stop following the meters and write the ledger."""
+        ir.async_delete_issue(self._coordinator.hass, DOMAIN, self._issue_id)
         if self._unsub is None:
             return
         self._unsub()
         self._unsub = None
         self._content = self._settled(dt_util.utcnow())
-        self._import = self._charge = self._discharge = 0.0
+        self._import = self._charge = self._stored = self._drawn = 0.0
         self._sampled_at = None
         await self._store.async_save(self._data_to_save())
 
@@ -128,10 +133,8 @@ class GridShareTracker:
     @property
     def _measurable(self) -> bool:
         coordinator = self._coordinator
-        return bool(
-            coordinator._power_consumption_sensors
-            or coordinator._power_production_sensors
-        ) and all(
+        # An export meter alone never shows an import.
+        return bool(coordinator._power_consumption_sensors) and all(
             data.get(CONF_BATTERY_POWER_SENSOR)
             for _, data in coordinator._battery_subentries
         )
@@ -163,6 +166,7 @@ class GridShareTracker:
     @callback
     def _handle_sample(self, _now: datetime) -> None:
         """Add the energy since the last sample; settle a finished quarter-hour."""
+        coordinator = self._coordinator
         now = dt_util.utcnow()
         previous, self._sampled_at = self._sampled_at, now
         if previous is None:
@@ -171,15 +175,24 @@ class GridShareTracker:
         battery_w = self._battery_w()
         if 0 < elapsed_s <= STORAGE_TAX_MAX_GAP_S and battery_w is not None:
             kwh_per_w = elapsed_s / 3_600_000
-            self._charge += max(battery_w, 0.0) * kwh_per_w
-            self._discharge += max(-battery_w, 0.0) * kwh_per_w
+            battery_kw = battery_w / 1000
+            if battery_w > 0:
+                charged = battery_w * kwh_per_w
+                self._charge += charged
+                self._stored += charged * coordinator._charge_efficiency_at(battery_kw)
+            elif battery_w < 0:
+                self._drawn += (
+                    -battery_w
+                    * kwh_per_w
+                    / coordinator._discharge_efficiency_at(battery_kw)
+                )
             # Without a grid reading the charge counts as solar energy.
-            grid_w = self._coordinator._get_realtime_grid_w() or 0.0
+            grid_w = coordinator._get_realtime_grid_w() or 0.0
             self._import += max(grid_w, 0.0) * kwh_per_w
         if _quarter(now) == _quarter(previous):
             return
         self._content = self._settled(previous)
-        self._import = self._charge = self._discharge = 0.0
+        self._import = self._charge = self._stored = self._drawn = 0.0
         self._store.async_delay_save(self._data_to_save, 1)
 
     # --- the ledger --------------------------------------------------------
@@ -190,11 +203,10 @@ class GridShareTracker:
             # Energy stored before the rule applies never earns the credit.
             return BatteryContent(self._measured_kwh() or 0.0)
         config = self._coordinator.battery_config
-        from_grid = min(self._import, self._charge)
-        content = self._content.stored(
-            self._charge * config.charge_efficiency,
-            from_grid * config.charge_efficiency,
-        ).drawn(self._discharge / config.discharge_efficiency)
+        from_grid = min(1.0, self._import / self._charge) if self._charge > 0 else 0.0
+        content = self._content.stored(self._stored, self._stored * from_grid).drawn(
+            self._drawn
+        )
         measured = self._measured_kwh()
         if measured is None:
             return content

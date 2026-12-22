@@ -403,8 +403,8 @@ state of the DP is the SoC alone. The DP therefore gets a fixed credit per step,
 2. Plan as if everything in the battery came from the grid.
 3. Follow the ledger through that plan, and plan again with the shares it gives.
 4. Price every plan with the credit its **own** energy flows earn, plus losses, wear and the
-   arbitrage hurdle. Plan 2 or 3 is used only when it beats plan 1; otherwise the result is
-   plan 1, unchanged.
+   arbitrage hurdle. Plan 2 or 3 is used only when it beats plan 1; otherwise the schedule is
+   that of plan 1.
 
 In the DP the credit is a separate term in the step cost, for battery export only:
 
@@ -420,7 +420,8 @@ terminal_price = max(terminal_price,
                      η_d × (terminal_price + export_credit[n]) − degradation − hurdle)
 ```
 
-**Shadow price.** It includes the credit, at the grid share of the plan. Hybrid adds
+**Shadow price.** It comes from the solve that made the plan, so it includes the credit
+assumed there. Hybrid adds
 `export_credit[0]` to the feed-in price when it checks a planned export. Storing PV surplus
 uses the lower of the shadow prices with and without the credit, because solar energy never
 earns it.

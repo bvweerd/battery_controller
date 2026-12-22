@@ -252,12 +252,15 @@ class OptimizationResult:
     # Credit per kWh of battery export that the DP was given: one value per step,
     # plus one for the energy left at the end of the horizon.
     export_credit_forecast: list[float] | None = None
-    # Credit per kWh that the battery earns when it exports right now.
-    current_export_credit: float = 0.0
     # Credit the plan is expected to earn within the horizon.
     storage_tax_credit_eur: float = 0.0
     # Shadow price without the credit, which solar energy does not earn.
     solar_shadow_price_eur_kwh: float | None = None
+
+    @property
+    def current_export_credit(self) -> float:
+        """Credit per kWh of battery export that the shadow price counts on now."""
+        return self.export_credit_forecast[0] if self.export_credit_forecast else 0.0
 
     @property
     def surplus_value_eur_kwh(self) -> float:

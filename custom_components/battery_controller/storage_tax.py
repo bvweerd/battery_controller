@@ -25,6 +25,7 @@ from datetime import date, datetime
 from homeassistant.util import dt as dt_util
 
 from .battery_model import BatteryConfig
+from .const import DC_TO_AC_INVERTER_EFFICIENCY
 from .efficiency_curve import EfficiencyCurve, interpolate_efficiency
 from .optimizer import (
     OptimizationResult,
@@ -171,13 +172,21 @@ def grid_shares(
         else:
             from_grid = 0.0
             if power_kw > 0 and credit[t] > 0:
-                net_kw = (
-                    inputs.consumption_forecast[t] - inputs.pv_forecast[t] + power_kw
-                )
+                hours = inputs.step_durations_hours[t]
                 ac_stored_kwh = (
-                    power_kw
-                    * inputs.step_durations_hours[t]
-                    * interpolate_efficiency(charge_curve, power_kw)
+                    power_kw * hours * interpolate_efficiency(charge_curve, power_kw)
+                )
+                # DC panels first charge the battery; the rest covers AC demand.
+                dc_pv_kw = inputs.pv_dc_forecast[t] if inputs.pv_dc_forecast else 0.0
+                dc_stored_kw = max(0.0, delta_kwh - ac_stored_kwh) / hours
+                dc_to_ac_kw = max(
+                    0.0, dc_pv_kw - dc_stored_kw / config.pv_dc_efficiency
+                )
+                net_kw = (
+                    inputs.consumption_forecast[t]
+                    - inputs.pv_forecast[t]
+                    - dc_to_ac_kw * DC_TO_AC_INVERTER_EFFICIENCY
+                    + power_kw
                 )
                 from_grid = min(max(net_kw, 0.0), power_kw) / power_kw
                 # The rest was stored by the panels on the DC side.
@@ -276,10 +285,11 @@ def optimize_with_storage_credit(
 
     without = _judge(plain, inputs, credit, grid_share)
     assumed = credit
-    plans: list[_JudgedPlan] = []
+    best = without
     for _ in range(_MAX_PASSES):
         plan = _judge(inputs.optimize(assumed), inputs, credit, grid_share)
-        plans.append(plan)
+        if any(plan.export_credit) and plan.objective < best.objective - _MIN_GAIN_EUR:
+            best = plan
         if all(
             abs(a - b) < _CREDIT_TOLERANCE
             for a, b in zip(assumed, plan.export_credit, strict=True)
@@ -287,12 +297,11 @@ def optimize_with_storage_credit(
             break
         assumed = plan.export_credit
 
-    best = min(plans, key=lambda plan: plan.objective)
-    if best.objective > without.objective - _MIN_GAIN_EUR or not any(
-        best.export_credit
-    ):
+    if not any(best.export_credit):
         return plain
 
+    # The schedule keeps the shadow price and the assumed credit of the solve that
+    # made it, or hybrid mode would veto a plan with the threshold of another one.
     initial_kwh = inputs.current_soc_kwh - inputs.battery_config.min_soc_kwh
     initial_value = initial_kwh * _terminal_price(inputs, credit[-1] * grid_share)
     filter_cost = best.result.total_cost - (best.result.raw_total_cost or 0.0)
@@ -303,10 +312,6 @@ def optimize_with_storage_credit(
         savings=savings,
         raw_total_cost=best.total_cost - filter_cost,
         raw_savings=savings + filter_cost,
-        # The last pass used the grid shares of a real plan. The first one
-        # assumed only grid energy, which overstates the value of the content.
-        shadow_price_eur_kwh=plans[-1].result.shadow_price_eur_kwh,
         solar_shadow_price_eur_kwh=plain.shadow_price_eur_kwh,
-        current_export_credit=credit[0] * grid_share,
         storage_tax_credit_eur=best.credit_eur,
     )

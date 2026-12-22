@@ -933,7 +933,7 @@ def test_hybrid_export_of_grid_energy_counts_the_storage_tax_credit(hass, credit
     coord = _make_coordinator(hass)
     coord._control_mode = MODE_HYBRID
     result = _discharge_result(-1.0, shadow=0.15)
-    result.current_export_credit = credit
+    result.export_credit_forecast = [credit, credit]
 
     mode, _power = coord._resolve_effective_mode(
         result,

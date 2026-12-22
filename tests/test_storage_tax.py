@@ -216,7 +216,7 @@ def test_solar_on_the_dc_side_dilutes_the_share() -> None:
             pv_dc_coupled=True,
             max_charge_power_kw=2.0,
         ),
-        pv_dc_forecast=[1.5, 0.0, 0.0],
+        pv_dc_forecast=[0.95 / 0.97, 0.0, 0.0],
     )
     plan = replace(
         inputs.optimize(None),
@@ -226,6 +226,56 @@ def test_solar_on_the_dc_side_dilutes_the_share() -> None:
     assert grid_shares(plan, inputs, _credit(inputs), 0.0)[1] == pytest.approx(
         ETA / (ETA + 0.95)
     )
+
+
+def test_solar_from_the_dc_side_covers_the_charge() -> None:
+    """DC solar energy that the battery cannot take directly replaces import."""
+    inputs = replace(
+        _inputs([0.10, 0.40], [0.02, 0.36], pv_dc_coupled=True, max_charge_power_kw=5),
+        pv_dc_forecast=[8.0, 0.0],
+    )
+    plan = replace(
+        inputs.optimize(None),
+        power_schedule_kw=[2.0, 0.0],
+        soc_schedule_kwh=[1.0, 6.0, 6.0],
+    )
+    assert grid_shares(plan, inputs, _credit(inputs), 0.0)[1] == 0.0
+
+
+def test_credit_shows_when_the_normal_plan_already_earns_it() -> None:
+    """A wide spread needs no other plan, but the estimate still counts."""
+    inputs = _inputs([0.05] * 3 + [0.60] * 3, [0.03] * 3 + [0.50] * 3, soc_kwh=1.0)
+    plain = inputs.optimize(None)
+    result = optimize_with_storage_credit(inputs, [*[CREDIT] * 6, 0.0], 0.0)
+    assert result.power_schedule_kw == plain.power_schedule_kw
+    exported = -sum(p for p in result.power_schedule_kw if p < 0)
+    assert exported > 5
+    assert result.storage_tax_credit_eur == pytest.approx(exported * CREDIT, rel=0.01)
+    assert result.savings == pytest.approx(
+        plain.savings + result.storage_tax_credit_eur
+    )
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_shadow_price_belongs_to_the_schedule(seed: int, monkeypatch) -> None:
+    """Hybrid checks a plan with the threshold of the solve that made it."""
+    solves: list[OptimizationResult] = []
+    optimize = PlanInputs.optimize
+
+    def _record(self, credit):
+        solves.append(optimize(self, credit))
+        return solves[-1]
+
+    monkeypatch.setattr(PlanInputs, "optimize", _record)
+    battery, arguments = scenario(seed)
+    inputs = PlanInputs(battery_config=BatteryConfig(**battery), **arguments)
+    result = optimize_with_storage_credit(inputs, _credit(inputs), 0.0)
+    source = next(
+        s for s in solves if s.export_credit_forecast is result.export_credit_forecast
+    )
+    assert result.power_schedule_kw == source.power_schedule_kw
+    assert result.shadow_price_eur_kwh == source.shadow_price_eur_kwh
+    assert result.current_export_credit == (source.export_credit_forecast or [0.0])[0]
 
 
 # --- no plan that loses money ------------------------------------------------
