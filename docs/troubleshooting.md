@@ -38,6 +38,9 @@ The `stand_down_reason` attribute of **Optimization Status** (disabled by defaul
 missing input. See
 [when the battery is stood down](inverter-control.md#when-the-battery-is-stood-down).
 
+If the attribute is empty, check that the **grid power sensors (W)** are configured. Zero-grid
+control publishes 0 W without them.
+
 ## The zero-grid setpoint stops moving while the grid is far from zero
 
 - **The correction is within the deadband.** The loop corrects half the error per tick and
@@ -87,8 +90,6 @@ grid counts as consumption.
 
 ## The PV forecast is always zero
 
-- With only DC-coupled arrays this is
-  [expected](faq.md#my-pv-forecast-sensor-shows-a-flat-zero-but-i-do-have-solar).
 - Check peak power, orientation and tilt, and whether open-meteo.com is reachable.
 - With Solcast or similar, look in the debug log for
   `PV forecast from [...]: 137 of 141 steps from sensor data`. A low number means the sensors

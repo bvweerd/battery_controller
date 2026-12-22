@@ -274,8 +274,7 @@ hysteresis, to check the plan against what is happening. For what this means in 
 | Discharge | `value × discharge_eff ≥ λ`. `value` is the buy price for the part that covers the house, the feed-in price for the exported rest | Hold; capture PV surplus only if `λ × charge_eff ≥ feed_in` |
 | Charge | The surplus covers at least about 80 % of the plan: follow the surplus. Or `λ ≥ price / charge_eff + degradation`: follow the plan | Charge on the surplus there is, or hold |
 | Charge, feed-in price negative | As planned if the surplus covers it or buying pays | Capped at the surplus |
-| Idle, hybrid | Capture PV surplus | |
-| Idle, hybrid+ | Capture PV surplus if `λ × charge_eff ≥ feed_in` | Export it |
+| Idle | A discharge follows later in the plan: hold, but capture PV surplus. None follows: full zero-grid control | Hybrid+ exports the surplus when `λ × charge_eff < feed_in` |
 
 The surplus is measured as `battery − grid`, which equals `PV − load` whatever the battery is
 doing. The meter alone also shows the battery's own action, and decisions based on it locked

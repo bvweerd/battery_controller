@@ -74,9 +74,9 @@ export power sensors**. Household load is
 
 ### My PV Forecast sensor shows a flat zero, but I do have solar
 
-Expected when all arrays are **DC-coupled**: the sensor shows AC-coupled production, and DC
-production is forecast separately. The analyzer shows both. If both are zero, check the
-arrays and the weather data.
+The sensor shows the total of AC- and DC-coupled arrays, so zero in daylight is a fault. See
+[Troubleshooting](troubleshooting.md#the-pv-forecast-is-always-zero). Only the `forecast_kw`
+attribute is zero when all arrays are DC-coupled; use `total_forecast_kw` for charts.
 
 ### What does "Net Grid Forecast" mean?
 

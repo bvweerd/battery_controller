@@ -33,7 +33,7 @@ The full forecast is in the attributes.
 
 | Entity | Unit | Description |
 |--------|------|-------------|
-| PV Forecast | kW | AC-coupled PV |
+| PV Forecast | kW | Total PV production, AC- and DC-coupled. The split is in the attributes |
 | PV Forecast *[Name]* † | kW | Per array |
 | Consumption Forecast | kW | Household load |
 | Net Grid Forecast | kW | Consumption − PV, so without the battery |

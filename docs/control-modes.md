@@ -18,6 +18,9 @@ both. Set it with the **Control Mode** select entity. The default is Hybrid.
 The setpoint follows the measured grid power, every **Zero-grid update interval**. The
 optimizer still publishes its schedule, but it is not used.
 
+**This needs the grid power sensors (W).** Without them there is no real-time loop, and this mode
+publishes 0 W.
+
 Each tick corrects half of the remaining error:
 
 ```
@@ -44,12 +47,14 @@ Executes the schedule exactly. Within a price period an active charge or dischar
 
 ## Hybrid (recommended)
 
-Follows the schedule for arbitrage and uses zero-grid for self-consumption. The decisions
-below are repeated on every real-time tick, on live values. The exact conditions are in
-[the algorithm](algorithm.md#8-shadow-price).
+Follows the schedule for arbitrage and uses zero-grid for self-consumption. The exact
+conditions are in [the algorithm](algorithm.md#8-shadow-price).
 
-- **Planned idle:** PV surplus is stored, even when exporting it would pay more. That costs a
-  little profit, and keeps energy available for unexpected consumption.
+- **Planned idle, with a discharge later in the plan:** the battery does not discharge, but PV
+  surplus is stored, even when exporting it would pay more. That costs a little profit, and
+  keeps energy available for unexpected consumption.
+- **Planned idle, with no discharge later in the plan:** full zero-grid control, so the battery
+  also covers the house.
 - **Planned discharge:** executed when using the energy now is worth at least what it is worth
   later (the shadow price). Otherwise the battery holds.
 - **Planned charge:** follows the PV surplus when that covers most of the plan. Buying the rest
@@ -57,6 +62,17 @@ below are repeated on every real-time tick, on live values. The exact conditions
   test; a charge planned on sunshine that did not come does not.
 - **Negative feed-in price:** a planned charge stays commanded, but not above the surplus
   unless buying pays.
+
+A planned charge, and whether there is surplus during a planned idle, are judged again on every
+real-time tick. The decision to discharge and the price check of Hybrid+ only change when the
+optimizer runs.
+
+!!! warning "Sensors that the hybrid modes need"
+    - **Grid power sensors:** without them zero-grid steps publish 0 W, and only planned charges
+      and discharges are executed.
+    - **Battery power sensor:** the surplus is calculated as battery − grid. Without this sensor
+      the power of the battery itself is taken for house load or surplus, which gives wrong
+      decisions.
 
 ## Hybrid+
 

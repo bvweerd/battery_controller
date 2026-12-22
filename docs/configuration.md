@@ -90,7 +90,7 @@ The battery counters are set in each [battery subentry](#battery-subentry).
 | Parameter | Default | Range | Description |
 |-----------|---------|-------|-------------|
 | Fixed feed-in price | €0.04/kWh | −1–10 | Used without a feed-in sensor. Negative for contracts that charge for feed-in |
-| Zero-grid control enabled | on | | Run the real-time loop. When off, zero-grid steps publish 0 W and leave balancing to the battery itself |
+| Zero-grid control enabled | on | | Run the real-time loop. **Requires grid power sensors.** Without them, or when off, zero-grid steps publish 0 W and leave balancing to the battery itself |
 | Zero-grid update interval | 10 s | 1–300 | How often the loop corrects. Not shorter than your battery takes to respond |
 | Max grid connection power | 0 kW | 0–1000 | Import and export limit, 0 = unlimited. See [grid connection cap](inverter-control.md#grid-connection-cap) |
 
@@ -107,7 +107,7 @@ The battery counters are set in each [battery subentry](#battery-subentry).
 | Minimum SoC (%) | 10 | 0–50 | Must be lower than the maximum |
 | Maximum SoC (%) | 90 | 50–100 | |
 | Battery SoC sensor | | | % or kWh, **required** |
-| Battery power sensor | | | W or kW, **positive = charging**. See [sign conventions](inverter-control.md#sign-conventions) |
+| Battery power sensor | | | W or kW, **positive = charging** ([sign conventions](inverter-control.md#sign-conventions)). Optional, but [needed for good Hybrid decisions](control-modes.md#hybrid-recommended) |
 | Battery charged / discharged sensor | | | kWh counters, for the [household load](#household-load) |
 | DC coupling efficiency | 0.97 | 0.01–1.0 | For DC-coupled PV on this inverter |
 | High-SoC threshold (%) and derated charge power (kW) | | 50–100, 0–1000 | See below |
