@@ -64,6 +64,10 @@ else:
 
 _LOGGER = logging.getLogger(__name__)
 
+# A TypedDict before Home Assistant 2026.12, a dataclass from then on. Type
+# checkers accept expanding a plain dict only for the latter.
+_new_device_info = cast("Callable[..., DeviceInfo]", DeviceInfo)
+
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 # Load version once at module import time (blocking I/O at module level is fine).
@@ -258,7 +262,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
 
 
 def _link_to_hub(
-    info: DeviceInfo, hub: tuple[str, str], hub_device_id: str | None = None
+    info: dict[str, Any], hub: tuple[str, str], hub_device_id: str | None = None
 ) -> DeviceInfo:
     """Point a child device (battery, PV array) at the hub device it belongs to.
 
@@ -266,15 +270,12 @@ def _link_to_hub(
     with ``via_device_id`` (its device-registry id); the old key stops working
     in HA 2027.8. Where ``via_device_id`` exists and the hub is registered
     (``hub_device_id``) that is used; on older releases, which this
-    integration still supports, the identifier tuple is written. Both go
-    through a plain-dict view so the code types clean against either version.
+    integration still supports, the identifier tuple is written. Takes a plain
+    dict because ``DeviceInfo`` is a dataclass from Home Assistant 2026.12 on.
     """
-    view = cast(dict[str, Any], info)
     if hub_device_id is not None and "via_device_id" in DeviceInfo.__annotations__:
-        view["via_device_id"] = hub_device_id
-    else:
-        view["via_device"] = hub
-    return info
+        return _new_device_info(**info, via_device_id=hub_device_id)
+    return _new_device_info(**info, via_device=hub)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -350,22 +351,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await optimization_coordinator.async_setup()
     await optimization_coordinator.async_refresh()
 
-    device = DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name="Battery Controller",
-        manufacturer="Custom",
-        model="Battery Optimization Controller",
-        sw_version=_MANIFEST.get("version", "unknown"),
-    )
+    hub_info: dict[str, Any] = {
+        "identifiers": {(DOMAIN, entry.entry_id)},
+        "name": "Battery Controller",
+        "manufacturer": "Custom",
+        "model": "Battery Optimization Controller",
+        "sw_version": _MANIFEST.get("version", "unknown"),
+    }
+    device = _new_device_info(**hub_info)
     # Register the hub first: children link to it by registry id where the
     # running Home Assistant supports that (see _link_to_hub).
     hub_device_id: str | None = None
     if "via_device_id" in DeviceInfo.__annotations__:
         hub_device_id = (
             dr.async_get(hass)
-            .async_get_or_create(
-                config_entry_id=entry.entry_id, **cast(dict[str, Any], device)
-            )
+            .async_get_or_create(config_entry_id=entry.entry_id, **hub_info)
             .id
         )
 
@@ -380,12 +380,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         capacity_kwh = subentry_data.get(CONF_CAPACITY_KWH, "?")
         battery_devices[subentry_id] = _link_to_hub(
-            DeviceInfo(
-                identifiers={(DOMAIN, subentry_id)},
-                name=title,
-                manufacturer="Custom",
-                model=f"{capacity_kwh} kWh Battery",
-            ),
+            {
+                "identifiers": {(DOMAIN, subentry_id)},
+                "name": title,
+                "manufacturer": "Custom",
+                "model": f"{capacity_kwh} kWh Battery",
+            },
             (DOMAIN, entry.entry_id),
             hub_device_id,
         )
@@ -395,12 +395,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if s.subentry_type == PV_SUBENTRY_TYPE:
             kwp = s.data.get("peak_power_kwp", "?")
             pv_devices[s.subentry_id] = _link_to_hub(
-                DeviceInfo(
-                    identifiers={(DOMAIN, s.subentry_id)},
-                    name=s.title,
-                    manufacturer="Custom",
-                    model=f"{kwp} kWp PV Array",
-                ),
+                {
+                    "identifiers": {(DOMAIN, s.subentry_id)},
+                    "name": s.title,
+                    "manufacturer": "Custom",
+                    "model": f"{kwp} kWp PV Array",
+                },
                 (DOMAIN, entry.entry_id),
                 hub_device_id,
             )
