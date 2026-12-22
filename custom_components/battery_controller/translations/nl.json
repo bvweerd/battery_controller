@@ -62,6 +62,9 @@
     }
   },
   "exceptions": {
+    "unknown_entry_id": {
+      "message": "Er is geen Battery Controller-configuratie met ID {entry_id}."
+    },
     "api_error": {
       "message": "Open-meteo API gaf status {status} terug."
     },

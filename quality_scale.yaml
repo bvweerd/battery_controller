@@ -76,8 +76,8 @@ rules:
 
   # Silver
   action-exceptions:
-    status: todo
-    comment: The calibration reset actions silently ignore an unknown entry_id.
+    status: done
+    comment: The calibration reset actions raise ServiceValidationError for an unknown entry_id.
   config-entry-unloading:
     status: done
     comment: |
