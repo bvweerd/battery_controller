@@ -5,9 +5,10 @@ repos:
       - id: trailing-whitespace
       - id: end-of-file-fixer
       # mkdocs.yml uses !!python/name: tags for the Material mermaid fence,
-      # which safe_load rejects. MkDocs loads it with its own loader.
+      # which safe_load rejects. MkDocs loads it with its own loader. Blueprints
+      # use !input; tests/test_blueprint.py loads them in Home Assistant.
       - id: check-yaml
-        exclude: ^mkdocs\.yml$
+        exclude: ^(mkdocs\.yml|blueprints/.*)$
       - id: check-json
       - id: check-merge-conflict
       - id: check-added-large-files

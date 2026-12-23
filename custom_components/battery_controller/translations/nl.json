@@ -67,6 +67,8 @@
     },
     "error": {
       "missing_required": "Vul eerst de verplichte sensoren in (prijs + batterij SoC).",
+      "price_unit_wrong": "{sensor} heeft de eenheid {unit} en is dus geen stroomprijs. Kies een sensor met een prijs per kWh of MWh.",
+      "price_unit_unknown": "{sensor} heeft de eenheid {unit}. De integratie verwacht een prijs per kWh of MWh en herkent deze niet. Is het een stroomprijs per kWh, verzend dan nogmaals om hem te gebruiken.",
       "cannot_connect": "Kan geen verbinding maken met open-meteo.com. Controleer je internetverbinding en probeer het opnieuw."
     },
     "abort": {
@@ -193,7 +195,9 @@
       }
     },
     "error": {
-      "missing_required": "Vul eerst de verplichte sensoren in (prijs + batterij SoC)."
+      "missing_required": "Vul eerst de verplichte sensoren in (prijs + batterij SoC).",
+      "price_unit_wrong": "{sensor} heeft de eenheid {unit} en is dus geen stroomprijs. Kies een sensor met een prijs per kWh of MWh.",
+      "price_unit_unknown": "{sensor} heeft de eenheid {unit}. De integratie verwacht een prijs per kWh of MWh en herkent deze niet. Is het een stroomprijs per kWh, verzend dan nogmaals om hem te gebruiken."
     }
   },
   "config_subentries": {

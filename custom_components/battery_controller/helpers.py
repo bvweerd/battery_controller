@@ -8,6 +8,7 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
+from homeassistant.components.sensor.const import DEVICE_CLASS_UNITS
 from homeassistant.core import State
 from homeassistant.util import dt as dt_util
 
@@ -173,6 +174,36 @@ def _skip_index_since_local_midnight(now_local: datetime, interval_minutes: int)
 # A per-kWh price never reaches 5 EUR and a per-MWh price practically always
 # passes it, so the magnitude settles the unit whenever the sensor does not.
 MWH_MAGNITUDE_THRESHOLD = 5.0
+
+
+# What a price can be per that is not electricity in kWh or MWh.
+_OTHER_PRICE_BASES = ("m³", "m3", "m^3", "ft³", "ft3", "ccf", "l", "gal", "gj", "mj")
+
+
+def price_unit_problem(state: State | None) -> str | None:
+    """Return why a sensor's unit does not fit an electricity price, or None.
+
+    ``price_unit_wrong``: the unit is a known one of something else, such as a gas
+    price per m³ or a power in W. ``price_unit_unknown``: it says nothing, and
+    the user has to know. A sensor without a unit is judged on its magnitude,
+    see :func:`price_unit_scale`.
+    """
+    unit = str((state and state.attributes.get("unit_of_measurement")) or "").strip()
+    if not unit:
+        return None
+    currency, _, base = unit.lower().replace(" per ", "/").partition("/")
+    base = base.strip()
+    if currency and base in ("kwh", "mwh"):
+        return None
+    known_units = {
+        str(known).lower()
+        for units in DEVICE_CLASS_UNITS.values()
+        for known in units
+        if known is not None
+    }
+    if base in _OTHER_PRICE_BASES or unit.lower() in known_units:
+        return "price_unit_wrong"
+    return "price_unit_unknown"
 
 
 def price_unit_scale(

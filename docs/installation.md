@@ -57,7 +57,8 @@ list of future prices in one of these formats:
     tomorrow_hours: null   # published around 13:30 CET
     ```
 
-Prices in €/MWh are converted, based on the unit of the sensor.
+Prices in €/MWh are converted, based on the unit of the sensor. A sensor with the unit of
+something else, such as a gas price in €/m³, is refused.
 
 !!! failure "A price sensor without a forecast will not work"
     The optimizer then sees a flat price and has nothing to trade on. Use another sensor, or

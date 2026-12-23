@@ -74,7 +74,7 @@ hourly AS (
     JOIN s soc ON soc.start_ts = sp.start_ts AND soc.id = 'sensor.battery_soc'
     JOIN s dis ON dis.start_ts = sp.start_ts AND dis.id = 'sensor.battery_discharged'
     JOIN s chg ON chg.start_ts = sp.start_ts AND chg.id = 'sensor.battery_charged'
-    WHERE sp.id = 'sensor.battery_controller_battery_setpoint_my_battery'
+    WHERE sp.id = 'sensor.my_battery_battery_setpoint'
 )
 SELECT CASE WHEN setpoint_w > 0 THEN 'discharge' ELSE 'charge' END AS direction,
        CAST(soc_pct / 10 AS INT) * 10 AS soc_band,

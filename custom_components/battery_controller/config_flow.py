@@ -71,6 +71,7 @@ from .const import (
     PV_SUBENTRY_TYPE,
 )
 from .efficiency_curve import parse_efficiency_curve
+from .helpers import price_unit_problem
 from .storage_tax import STORAGE_TAX_START, parse_start_date
 
 if TYPE_CHECKING:
@@ -757,7 +758,38 @@ async def async_migrate_entry(
     return True
 
 
-class BatteryControllerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class _PriceUnitCheck:
+    """Refuses a price sensor that measures something else."""
+
+    hass: HomeAssistant
+    _confirmed_units: tuple[tuple[str, str], ...] = ()
+
+    def _price_unit_error(self, data: dict[str, Any]) -> tuple[str, dict[str, str]]:
+        """Return an error key ("" if none) and its placeholders.
+
+        A unit that is not recognised only warns: submitting the same sensors
+        again accepts them.
+        """
+        unknown = []
+        for key in (CONF_PRICE_SENSOR, CONF_FEED_IN_PRICE_SENSOR):
+            state = self.hass.states.get(data.get(key) or "")
+            problem = price_unit_problem(state)
+            if state is None or problem is None:
+                continue
+            unit = str(state.attributes["unit_of_measurement"])
+            if problem == "price_unit_wrong":
+                return problem, {"sensor": state.entity_id, "unit": unit}
+            unknown.append((state.entity_id, unit))
+        if not unknown or tuple(unknown) == self._confirmed_units:
+            return "", {}
+        self._confirmed_units = tuple(unknown)
+        sensor, unit = unknown[0]
+        return "price_unit_unknown", {"sensor": sensor, "unit": unit}
+
+
+class BatteryControllerConfigFlow(
+    _PriceUnitCheck, config_entries.ConfigFlow, domain=DOMAIN
+):
     """Handle a config flow for Battery Controller."""
 
     VERSION = 6
@@ -782,10 +814,15 @@ class BatteryControllerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
 
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        data: dict[str, Any] = {}
         if user_input is not None:
             data = _extract_main_data(user_input)
+            unit_error, placeholders = self._price_unit_error(data)
             if not data.get(CONF_PRICE_SENSOR):
                 errors["base"] = "missing_required"
+            elif unit_error:
+                errors["base"] = unit_error
             else:
                 error = await _test_api_connection(self.hass)
                 if error:
@@ -797,8 +834,9 @@ class BatteryControllerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=_build_main_schema(),
+            data_schema=_build_main_schema(data),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     @staticmethod
@@ -810,7 +848,7 @@ class BatteryControllerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return BatteryControllerOptionsFlowHandler()
 
 
-class BatteryControllerOptionsFlowHandler(config_entries.OptionsFlow):
+class BatteryControllerOptionsFlowHandler(_PriceUnitCheck, config_entries.OptionsFlow):
     """Handle options flow for Battery Controller."""
 
     async def async_step_init(
@@ -818,10 +856,15 @@ class BatteryControllerOptionsFlowHandler(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         """Handle reconfiguration."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        data: dict[str, Any] = {}
         if user_input is not None:
             data = _extract_main_data(user_input)
+            unit_error, placeholders = self._price_unit_error(data)
             if not data.get(CONF_PRICE_SENSOR):
                 errors["base"] = "missing_required"
+            elif unit_error:
+                errors["base"] = unit_error
             else:
                 # Preserve the options that entities own (see
                 # ENTITY_MANAGED_OPTIONS). This form does not render them, so
@@ -832,15 +875,12 @@ class BatteryControllerOptionsFlowHandler(config_entries.OptionsFlow):
                         data.setdefault(key, self.config_entry.options[key])
                 return self.async_create_entry(title="", data=data)
 
-        # Build defaults from existing config
-        defaults: dict[str, Any] = {}
-        for key, val in self.config_entry.data.items():
-            defaults[key] = val
-        for key, val in self.config_entry.options.items():
-            defaults[key] = val
+        # What was just entered, else the existing config.
+        defaults = {**self.config_entry.data, **self.config_entry.options, **data}
 
         return self.async_show_form(
             step_id="init",
             data_schema=_build_main_schema(defaults),
             errors=errors,
+            description_placeholders=placeholders,
         )

@@ -97,8 +97,8 @@ No, it only does arithmetic. The optimizer is the slow part, at up to a few seco
 
 ### Which sensor should my automation read?
 
-`sensor.battery_controller_battery_setpoint`, not `optimal_power`. See
-[connecting your inverter](inverter-control.md).
+**Battery Setpoint**, not **Optimal Power**. Its entity ID depends on your language, see
+[which sensor to read](inverter-control.md#which-sensor-to-read).
 
 ### The setpoint is positive while the battery discharges
 

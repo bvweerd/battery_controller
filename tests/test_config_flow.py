@@ -1424,3 +1424,98 @@ async def test_storage_tax_options(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert v4_config_entry.options["storage_tax_credit"] == credit
     assert v4_config_entry.options["storage_tax_start"] == start
+
+
+# ---------------------------------------------------------------------------
+# The unit of the price sensors
+# ---------------------------------------------------------------------------
+
+
+async def _submit_prices(hass: HomeAssistant, flow_id: str, **sensors: str) -> dict:
+    user_input = {"sensors": {"price_sensor": sensors["price"]}}
+    if "feed_in" in sensors:
+        user_input["optional_sensors"] = {"feed_in_price_sensor": sensors["feed_in"]}
+    with (
+        patch(
+            "custom_components.battery_controller.config_flow._test_api_connection",
+            return_value=None,
+        ),
+        patch(
+            "custom_components.battery_controller.async_setup_entry", return_value=True
+        ),
+    ):
+        return await hass.config_entries.flow.async_configure(
+            flow_id, user_input=user_input
+        )
+
+
+async def _open_setup(hass: HomeAssistant) -> str:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    return result["flow_id"]
+
+
+@pytest.mark.parametrize("unit", ["€/m³", "EUR/m3", "€/GJ", "kWh", "W", "%", "°C"])
+async def test_a_sensor_of_something_else_is_refused(
+    hass: HomeAssistant, unit: str
+) -> None:
+    """A gas price was accepted as the electricity price, without a word."""
+    hass.states.async_set("sensor.other", "1.31", {"unit_of_measurement": unit})
+    flow_id = await _open_setup(hass)
+    for _ in range(2):
+        result = await _submit_prices(hass, flow_id, price="sensor.other")
+        assert result["errors"] == {"base": "price_unit_wrong"}
+        assert result["description_placeholders"] == {
+            "sensor": "sensor.other",
+            "unit": unit,
+        }
+    # The form keeps what was entered.
+    section_schema = result["data_schema"].schema["sensors"].schema.schema
+    (price_field,) = section_schema
+    assert price_field.description == {"suggested_value": "sensor.other"}
+
+
+@pytest.mark.parametrize("unit", ["€/kWh", "EUR/MWh", "öre/kWh", "SEK per kWh", None])
+async def test_electricity_prices_are_accepted(
+    hass: HomeAssistant, unit: str | None
+) -> None:
+    attributes = {} if unit is None else {"unit_of_measurement": unit}
+    hass.states.async_set("sensor.price", "0.2", attributes)
+    result = await _submit_prices(hass, await _open_setup(hass), price="sensor.price")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_an_unrecognised_unit_is_accepted_the_second_time(
+    hass: HomeAssistant,
+) -> None:
+    hass.states.async_set("sensor.price", "0.2", {"unit_of_measurement": "EUR"})
+    hass.states.async_set("sensor.price_2", "0.2", {"unit_of_measurement": "tariff"})
+    flow_id = await _open_setup(hass)
+    result = await _submit_prices(hass, flow_id, price="sensor.price")
+    assert result["errors"] == {"base": "price_unit_unknown"}
+    # Another sensor than the one warned about is a new question.
+    result = await _submit_prices(hass, flow_id, price="sensor.price_2")
+    assert result["errors"] == {"base": "price_unit_unknown"}
+    result = await _submit_prices(hass, flow_id, price="sensor.price_2")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_the_feed_in_price_is_checked_too(hass: HomeAssistant) -> None:
+    hass.states.async_set("sensor.gas", "1.31", {"unit_of_measurement": "€/m³"})
+    result = await _submit_prices(
+        hass, await _open_setup(hass), price="sensor.price", feed_in="sensor.gas"
+    )
+    assert result["errors"] == {"base": "price_unit_wrong"}
+
+
+async def test_the_options_refuse_a_gas_price(
+    hass: HomeAssistant, v4_config_entry: config_entries.ConfigEntry
+) -> None:
+    hass.states.async_set("sensor.gas", "1.31", {"unit_of_measurement": "€/m³"})
+    result = await hass.config_entries.options.async_init(v4_config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"sensors": {"price_sensor": "sensor.gas"}}
+    )
+    assert result["errors"] == {"base": "price_unit_wrong"}
+    assert v4_config_entry.options == {}

@@ -83,8 +83,8 @@ the same as Hybrid.
 
 ## Manual
 
-The setpoint is `number.battery_controller_manual_power_setpoint`: positive discharges,
-negative charges. SoC and power limits still apply. The optimizer keeps publishing its plan
+The setpoint is the number entity **Manual Power Setpoint**: positive discharges, negative
+charges. SoC and power limits still apply. The optimizer keeps publishing its plan
 for comparison.
 
 ---
