@@ -8,6 +8,9 @@
 Entities marked † are disabled by default, to limit recorder load. Enable them in the entity
 registry.
 
+Names are shown in English. In another language Home Assistant translates them, and derives the
+entity IDs from the translation: [find yours](inverter-control.md#which-sensor-to-read).
+
 ---
 
 ## Sensors

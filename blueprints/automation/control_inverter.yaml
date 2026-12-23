@@ -1,0 +1,113 @@
+blueprint:
+  name: "Battery Controller: control the inverter"
+  description: >-
+    Runs your own actions for charging, discharging and stopping when the
+    Battery Setpoint changes. In your actions, `power_w` is the power in W
+    (never negative) and `setpoint_w` the setpoint with its sign (positive
+    discharges).
+
+    Use one automation for each battery that has its own inverter.
+  domain: automation
+  source_url: https://github.com/bvweerd/battery_controller/blob/dev/blueprints/automation/control_inverter.yaml
+  homeassistant:
+    min_version: 2026.2.0
+  input:
+    setpoint_sensor:
+      name: Setpoint sensor
+      description: >-
+        "Battery Setpoint" ("Batterij Setpoint" in Dutch). With several
+        batteries, the one on the battery's own device. Not "Optimal Power".
+      selector:
+        entity:
+          filter:
+            - integration: battery_controller
+              domain: sensor
+              device_class: power
+    charge_actions:
+      name: Charge
+      description: >-
+        For example: set the inverter to forced charging and its charge power to
+        `{{ power_w }}`.
+      selector:
+        action: {}
+    discharge_actions:
+      name: Discharge
+      description: >-
+        For example: set the inverter to forced discharging and its discharge
+        power to `{{ power_w }}`.
+      selector:
+        action: {}
+    stop_actions:
+      name: Stop
+      description: >-
+        Runs when the setpoint is about 0 W. For example: set the inverter back
+        to its automatic mode.
+      selector:
+        action: {}
+    deadband_w:
+      name: Counts as 0 W
+      description: Setpoints up to this power, in either direction, run Stop.
+      default: 50
+      selector:
+        number:
+          min: 0
+          max: 1000
+          unit_of_measurement: W
+          mode: box
+    missing_actions:
+      name: Setpoint missing (recommended)
+      description: >-
+        Runs when the sensor has had no value for the time below. Left empty,
+        the inverter keeps its last command. Usually the same as Stop.
+      default: []
+      selector:
+        action: {}
+    missing_minutes:
+      name: Time without a setpoint
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: min
+          mode: box
+
+# One run waits at most. It reads the setpoint when it starts, so it always
+# sends the latest one, however slow the inverter is.
+mode: queued
+max: 2
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    id: setpoint
+    entity_id: !input setpoint_sensor
+    not_to:
+      - unavailable
+      - unknown
+  - trigger: state
+    id: missing
+    entity_id: !input setpoint_sensor
+    to:
+      - unavailable
+      - unknown
+    for:
+      minutes: !input missing_minutes
+
+actions:
+  - variables:
+      setpoint_sensor: !input setpoint_sensor
+      deadband_w: !input deadband_w
+      has_setpoint: "{{ is_number(states(setpoint_sensor)) }}"
+      setpoint_w: "{{ states(setpoint_sensor) | float(0) | round | int }}"
+      power_w: "{{ setpoint_w | abs }}"
+  - choose:
+      - conditions: "{{ not has_setpoint and trigger.id == 'missing' }}"
+        sequence: !input missing_actions
+      - conditions: "{{ not has_setpoint }}"
+        sequence: []
+      - conditions: "{{ setpoint_w < 0 and power_w > deadband_w }}"
+        sequence: !input charge_actions
+      - conditions: "{{ setpoint_w > 0 and power_w > deadband_w }}"
+        sequence: !input discharge_actions
+    default: !input stop_actions

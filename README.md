@@ -49,8 +49,8 @@ via HACS on older versions, followed by a restart.
 2. **Add the integration**: Settings → Devices & Services → Add Integration.
 3. **Add your hardware** as subentries: at least one battery, and a PV array per roof
    orientation.
-4. **[Connect your inverter](https://bvweerd.github.io/battery_controller/inverter-control/)** with an
-   automation that reads `sensor.battery_controller_battery_setpoint`.
+4. **[Connect your inverter](https://bvweerd.github.io/battery_controller/inverter-control/)** with the
+   blueprint: pick the **Battery Setpoint** sensor and the actions of your inverter.
 
 Give it [2–4 weeks](https://bvweerd.github.io/battery_controller/how-it-works/#learning-period-give-the-optimizer-time-to-calibrate)
 to learn your consumption and prices.

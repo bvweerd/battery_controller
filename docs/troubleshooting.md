@@ -29,8 +29,9 @@ logger:
 ## The battery is not charging or discharging as expected
 
 - Is **Control Mode** set to `manual`?
-- Does your automation read `sensor.battery_controller_battery_setpoint`, and not
-  `optimal_power`?
+- Does your automation read **Battery Setpoint**, and not **Optimal Power**? Does that entity ID
+  exist? It [depends on your language](inverter-control.md#which-sensor-to-read), and a wrong ID
+  gives no error.
 - Is the sign right? In `manual` mode, a **Manual Power Setpoint** of −500 W must *charge*.
 - In `follow_schedule` mode an earlier setpoint may be held until the end of its price period.
 
