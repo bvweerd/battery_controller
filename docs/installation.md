@@ -128,7 +128,7 @@ The [configuration reference](configuration.md) explains every field.
 
 1. Open **Settings → Devices & Services → Battery Controller**.
 2. Select **Delete** in the three-dot menu and confirm. This removes the integration with its
-   subentries and entities.
+   subentries and entities, and what it learned about your batteries and PV.
 3. Restart Home Assistant.
 
 Entities that remain can be deleted under **Settings → Devices & Services → Entities**: filter

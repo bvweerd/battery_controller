@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING, Any, cast
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    storage,
+)
 from homeassistant.helpers.device_registry import DeviceInfo
 
 # Home Assistant looks up async_migrate_entry on the integration package
@@ -485,6 +489,18 @@ async def async_remove_config_entry_device(
         if device_id in config_entry.subentries:
             return False  # Subentry device still active
     return True  # Stale device, allow removal
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete what a removed entry has learned; nothing can read it any more."""
+    names = ["pv_cal", "storage_tax", "charge_eff", "discharge_eff"]
+    for subentry_id, subentry in entry.subentries.items():
+        if subentry.subentry_type == BATTERY_SUBENTRY_TYPE:
+            names += [f"{subentry_id}_charge_eff", f"{subentry_id}_discharge_eff"]
+    for name in names:
+        await storage.Store[dict[str, Any]](
+            hass, 1, f"{DOMAIN}_{entry.entry_id}_{name}"
+        ).async_remove()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

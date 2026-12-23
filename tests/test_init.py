@@ -8,8 +8,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.storage import Store
 
-from custom_components.battery_controller import async_setup_entry, async_unload_entry
+from custom_components.battery_controller import (
+    async_remove_entry,
+    async_setup_entry,
+    async_unload_entry,
+)
 from custom_components.battery_controller.__init__ import (
     BatteryControllerData,
     _async_handle_reset_charge_efficiency_calibration,
@@ -27,6 +32,9 @@ from custom_components.battery_controller.const import (
     CONF_ZERO_GRID_DEADBAND_W,
     DOMAIN,
 )
+from custom_components.battery_controller.coordinator import ForecastCoordinator
+
+from .conftest import make_optimization_coordinator
 
 
 def _make_entry(entry_id="test", data=None, options=None):
@@ -187,6 +195,37 @@ async def test_update_listener_no_reload_when_value_unchanged():
 
     await _update_listener(mock_hass, entry)
     mock_hass.config_entries.async_reload.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# async_remove_entry
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_removing_an_entry_deletes_only_what_it_stored(hass, hass_storage):
+    """The keys come from the coordinators, so a renamed store fails here."""
+    coord = make_optimization_coordinator(hass, entry_id="gone")
+    calibration = coord.battery_calibrations["bat1"]
+    stores = [
+        coord.grid_share_tracker._store,
+        calibration.charge.store,
+        calibration.charge.legacy_store,
+        calibration.discharge.store,
+        calibration.discharge.legacy_store,
+        ForecastCoordinator(hass, MagicMock(), {"entry_id": "gone"})._pv_cal_store,
+    ]
+    other = Store(hass, 1, f"{DOMAIN}_kept_storage_tax")
+    for store in [*stores, other]:
+        await store.async_save({"learned": 1})
+
+    assert len(hass_storage) == 7
+
+    entry = _make_entry("gone")
+    entry.subentries = {"bat1": MagicMock(subentry_type=BATTERY_SUBENTRY_TYPE)}
+    await async_remove_entry(hass, entry)
+
+    assert set(hass_storage) == {other.key}
 
 
 # ---------------------------------------------------------------------------
