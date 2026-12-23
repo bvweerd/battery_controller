@@ -1765,6 +1765,32 @@ async def test_feed_in_forecast_resampled_from_native_interval(hass, optimizatio
 
 
 @pytest.mark.asyncio
+async def test_missing_feed_in_price_does_not_move_the_later_ones(
+    hass, optimization_run
+):
+    """An unpublished feed-in hour keeps the price before it, not the one after."""
+    h = optimization_run()
+    h.coord.config[CONF_FEED_IN_PRICE_SENSOR] = "sensor.feed_in"
+    h.prices = [0.20, 0.21, 0.22, 0.23]
+    hass.states.async_set(
+        "sensor.feed_in", "0.10", {"forecast": [0.10, None, 0.30, 0.40]}
+    )
+
+    real_extract = extract_price_forecast_with_timestamps
+
+    def _extract(state):
+        if state.entity_id == "sensor.test_price":
+            return (h.prices, h._times(), 60)
+        return real_extract(state)
+
+    h.extract_price = _extract
+
+    await h.run()
+
+    assert h.captured["feed_in"] == pytest.approx([0.10, 0.10, 0.30, 0.40])
+
+
+@pytest.mark.asyncio
 async def test_feed_in_forecast_not_overlapping_horizon_uses_fixed_price(
     hass, optimization_run
 ):

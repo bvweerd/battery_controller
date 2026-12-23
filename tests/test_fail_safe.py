@@ -241,6 +241,28 @@ async def test_a_run_that_stands_down_reports_idle(optimization_run):
     assert data["optimal_power_kw"] == 0.0
 
 
+async def test_stand_down_reason_lasts_while_the_optimizer_is_paused(rig):
+    """The reason used to vanish with the plan: "back to normal operation"."""
+    r = rig()
+    r.command(ACTION_CHARGING, 3000.0)
+    r.coord._optimization_enabled = False
+    r.coord.data = await r.coord._async_update_data()
+    assert r.coord.stand_down_reason == "optimizer_paused"
+    assert await r.tick() == 0.0
+    assert r.coord.stand_down_reason == "optimizer_paused"
+
+
+async def test_stand_down_reason_lasts_until_an_expired_plan_is_replaced(rig):
+    r = rig()
+    r.command(ACTION_CHARGING, 3000.0)
+    r.advance(minutes=66)
+    r.grid(0.0)
+    assert await r.watchdog() == 0.0
+    assert r.coord.stand_down_reason == "plan_expired"
+    assert await r.tick() == 0.0
+    assert r.coord.stand_down_reason == "plan_expired"
+
+
 async def test_unexpected_optimizer_error_is_reported(hass, monkeypatch):
     coord = make_optimization_coordinator(hass)
     monkeypatch.setattr(

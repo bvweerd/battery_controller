@@ -27,6 +27,9 @@ STAND_DOWN_PAUSED = "optimizer_paused"
 STAND_DOWN_PLAN_EXPIRED = "plan_expired"
 STAND_DOWN_NO_SOC = "soc_unavailable"
 STAND_DOWN_NO_GRID = "grid_sensors_unavailable"
+# These drop the plan: only a new run may command power again. The other reasons
+# end by themselves, when the sensor returns.
+STAND_DOWN_UNTIL_NEXT_RUN = (STAND_DOWN_PAUSED, STAND_DOWN_PLAN_EXPIRED)
 
 
 class FailSafeControl(ModeResolution):
@@ -266,9 +269,7 @@ class FailSafeControl(ModeResolution):
 
     def _stood_down_data(self, data: dict[str, Any], reason: str) -> dict[str, Any]:
         """Coordinator data with the battery commanded to 0 W."""
-        if reason in (STAND_DOWN_PAUSED, STAND_DOWN_PLAN_EXPIRED):
-            # Only a new run may command power again. The other reasons end by
-            # themselves, when the sensor returns.
+        if reason in STAND_DOWN_UNTIL_NEXT_RUN:
             self._effective_mode = ACTION_IDLE
             self._effective_power = 0.0
             self._controller_schedule_w = 0.0

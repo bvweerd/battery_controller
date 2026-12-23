@@ -99,6 +99,23 @@ def _prices_by_position(
     return [price for price, _ in kept], [start for _, start in kept]
 
 
+def hold_missing_periods(
+    prices: list[float], start_times: list[datetime], interval_minutes: int
+) -> list[float]:
+    """Return one price per period, repeating the last one where a period is missing.
+
+    ``resample_to_steps`` knows only where a series starts, so a period left out
+    of it would move every later price forward in time.
+    """
+    held: list[float] = []
+    for price, start in zip(prices, start_times, strict=True):
+        elapsed = start - start_times[0]
+        period = round(elapsed.total_seconds() / (interval_minutes * 60))
+        held.extend([held[-1]] * (period - len(held)) if held else [])
+        held.append(price)
+    return held
+
+
 def _detect_interval_from_entries(entries: Any) -> int:
     """Detect the interval in minutes from a list of price entries with timestamps.
 

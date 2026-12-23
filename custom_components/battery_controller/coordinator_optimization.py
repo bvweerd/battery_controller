@@ -47,6 +47,7 @@ from .forecast_models import PriceForecastModel
 from .helpers import (
     compute_step_durations_hours,
     extract_price_forecast_with_timestamps,
+    hold_missing_periods,
     resample_to_steps,
     state_has_value,
     synthesize_timestamps,
@@ -55,6 +56,7 @@ from .helpers import (
 from .optimization_fail_safe import (
     STAND_DOWN_NO_SOC,
     STAND_DOWN_PLAN_EXPIRED,
+    STAND_DOWN_UNTIL_NEXT_RUN,
     FailSafeControl,
 )
 from .optimizer import optimize_battery_schedule
@@ -530,6 +532,14 @@ class OptimizationCoordinator(FailSafeControl):
             rt_effective_mode = ACTION_IDLE
             controller_mode = ACTION_IDLE
             controller_schedule_w = 0.0
+        elif (
+            stand_down_reason is None
+            and controller_mode == ACTION_IDLE
+            and self._stand_down_reason in STAND_DOWN_UNTIL_NEXT_RUN
+        ):
+            # Standing down dropped the plan, so nothing above asks for power
+            # any more; the battery is still held for the same reason.
+            stand_down_reason = self._stand_down_reason_for("follow_schedule")
         self._note_stand_down(stand_down_reason)
 
         # A stale grid reading is only relevant to grid-driven control. For
@@ -1015,6 +1025,9 @@ class OptimizationCoordinator(FailSafeControl):
             if feed_in_forecast:
                 if feed_in_starts:
                     feed_in_start = feed_in_starts[0]
+                    feed_in_forecast = hold_missing_periods(
+                        feed_in_forecast, feed_in_starts, feed_in_interval
+                    )
                 feed_in_is_dynamic = True
         if not feed_in_forecast:
             # One fallback for every way of having no feed-in series: no
