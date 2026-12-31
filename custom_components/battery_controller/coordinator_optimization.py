@@ -1599,10 +1599,15 @@ class OptimizationCoordinator(FailSafeControl):
                 result.power_schedule_kw,
                 resampled_prices,
                 resampled_feed_in,
-                charge_value=result.surplus_value_eur_kwh
-                * battery_config.charge_efficiency,
-                discharge_value=result.shadow_price_eur_kwh
-                / battery_config.discharge_efficiency,
+                # Storing a kWh also costs wear and half the price spread, as in
+                # the objective of the plan.
+                charge_value=battery_config.charge_efficiency
+                * (
+                    result.surplus_value_eur_kwh
+                    - degradation_cost_per_kwh
+                    - max(0.0, min_spread) / 2
+                ),
+                export_credit_forecast=result.export_credit_forecast,
             ),
             "price_period_starts": price_start_times[:n_steps],
             # Prices from here on are estimates of the historical model.
