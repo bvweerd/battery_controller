@@ -42,6 +42,11 @@ def _get_season(month: int) -> int:
 # before it replaces the pattern instead of only updating it.
 _PATTERN_REPLACE_COVERAGE = 0.75
 
+# A single counter that moves more than this in an hour has jumped. Well above
+# MAX_PLAUSIBLE_CONSUMPTION_KW, which limits the household load: export and PV
+# of a large installation may exceed that while the load itself is ordinary.
+_COUNTER_JUMP_KWH = 500.0
+
 # Temperature-dependent consumption. Heat demand follows the outdoor temperature
 # averaged over the past day (a house reacts slowly) below a heating limit.
 _HEATING_LIMIT_C = 16.0
@@ -336,7 +341,7 @@ class ConsumptionForecastModel:
             unusable_hours: set[datetime] = set()
 
             def _is_jump(value: float) -> bool:
-                return abs(value) > MAX_PLAUSIBLE_CONSUMPTION_KW
+                return abs(value) > _COUNTER_JUMP_KWH
 
             positive = self.gross_load_sensors if measured else self.grid_import_sensors
             for sensor_id in positive:
@@ -407,7 +412,7 @@ class ConsumptionForecastModel:
                         "hours use its usual production instead. Check the "
                         "sensor in Developer Tools -> Statistics",
                         sensor_id,
-                        MAX_PLAUSIBLE_CONSUMPTION_KW,
+                        _COUNTER_JUMP_KWH,
                         len(jumps),
                         self.history_days,
                     )
@@ -543,7 +548,7 @@ class ConsumptionForecastModel:
                 # unbounded, and with only ~2 samples per (hour, weekday) bucket
                 # over 14 days a single one dominates the average and propagates
                 # into the DP cost.
-                if val > MAX_PLAUSIBLE_CONSUMPTION_KW:
+                if abs(net_kwh) > MAX_PLAUSIBLE_CONSUMPTION_KW:
                     dropped_outliers += 1
                     continue
                 usable[stat_dt] = val
@@ -604,7 +609,14 @@ class ConsumptionForecastModel:
             )
 
             if self.outdoor_temperature_sensor:
-                await self._async_learn_temperature(usable, start_time, end_time)
+                try:
+                    await self._async_learn_temperature(usable, start_time, end_time)
+                except Exception as err:
+                    _LOGGER.warning(
+                        "Could not read the outdoor temperature history of %s: %s",
+                        self.outdoor_temperature_sensor,
+                        err,
+                    )
 
         except ImportError:
             _LOGGER.debug("Recorder not available for consumption pattern")
@@ -653,6 +665,7 @@ class ConsumptionForecastModel:
             for hour, values in samples.items()
             if len(values) >= _TEMPERATURE_MIN_SAMPLES
         }
+        self._temperature_fits = fits
         if not fits:
             _LOGGER.warning(
                 "Not enough shared history of %s and the energy sensors to relate "
@@ -660,7 +673,6 @@ class ConsumptionForecastModel:
                 sensor_id,
             )
             return
-        self._temperature_fits = fits
         _LOGGER.debug("Learned temperature dependence for %d hours", len(fits))
 
     def _heating_degrees(self, dt: datetime) -> float | None:

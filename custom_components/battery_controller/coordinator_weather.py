@@ -126,11 +126,15 @@ class WeatherDataCoordinator(DataUpdateCoordinator):
                 else [0.0] * n
             )
             temperature = hourly.get("temperature_2m", [])
-            temperature_forecast = (
-                [_to_float(v) for v in temperature[start_idx : start_idx + 48]]
-                if temperature
-                else []
-            )
+            # A missing temperature is not 0 °C: repeat the last known one. A
+            # gap at the start takes the first known value.
+            temperature_forecast: list[float] = []
+            window = temperature[start_idx : start_idx + 48]
+            last_known = next((float(v) for v in window if v is not None), None)
+            if last_known is not None:
+                for v in window:
+                    last_known = float(v) if v is not None else last_known
+                    temperature_forecast.append(last_known)
         except (TypeError, ValueError) as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,

@@ -194,3 +194,41 @@ async def test_jump_in_a_subtracted_counter_is_not_learned_as_zero(counter):
         changes, battery_charge_sensors=["sensor.charged"]
     )
     assert pattern == pytest.approx(0.8)
+
+
+async def test_large_export_is_not_a_jump():
+    """65 kWh export in an hour is ordinary for a large PV array."""
+    pattern = await _pattern_with_counters(
+        {"sensor.import": [0.0], "sensor.export": [65.0], "sensor.pv": [67.0]},
+        pv_production_sensors=["sensor.pv"],
+    )
+    assert pattern == pytest.approx(2.0)
+
+
+async def test_small_export_jump_is_not_learned_as_zero():
+    pattern = await _pattern_with_counters(
+        {"sensor.import": [0.8, 0.8], "sensor.export": [0.0, 125.0]}
+    )
+    assert pattern == pytest.approx(0.8)
+
+
+async def test_fits_are_dropped_when_the_sensor_loses_its_history():
+    model = _model(outdoor_temperature_sensor="sensor.outside")
+    await _learn(model, _stats())
+    assert model._temperature_fits
+    model._outdoor_temperatures.clear()
+    stats = _stats()
+    del stats["sensor.outside"]
+    await _learn(model, stats)
+    assert not model._temperature_fits
+
+
+async def test_temperature_failure_names_the_sensor_and_keeps_the_pattern(caplog):
+    model = _model(outdoor_temperature_sensor="sensor.outside")
+    with patch.object(
+        model, "_async_learn_temperature", AsyncMock(side_effect=ValueError("boom"))
+    ):
+        await _learn(model, _stats())
+    assert "outdoor temperature history of sensor.outside" in caplog.text
+    assert "Failed to update consumption pattern" not in caplog.text
+    assert model._hourly_pattern
