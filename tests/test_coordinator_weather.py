@@ -387,4 +387,6 @@ async def test_async_update_data_null_values_treated_as_zero(hass):
     assert result["dni_forecast"][1] == pytest.approx(0.0)
     assert result["diffuse_forecast"][1] == pytest.approx(0.0)
     assert result["wind_speed_forecast"][1] == pytest.approx(0.0)
-    assert result["temperature_forecast"][1] == pytest.approx(0.0)
+    # A missing temperature repeats its neighbour: 0 °C would be a cold hour.
+    assert result["temperature_forecast"][1] == result["temperature_forecast"][0]
+    assert result["temperature_forecast"][1] != 0.0

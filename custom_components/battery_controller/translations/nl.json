@@ -23,6 +23,7 @@
               "grid_import_sensors": "Netinvoer sensoren (kWh, bijv. DSMR)",
               "grid_export_sensors": "Teruglevering sensoren (kWh, bijv. DSMR)",
               "gross_load_sensors": "Huisverbruik sensoren (kWh, optionele override)",
+              "outdoor_temperature_sensor": "Buitentemperatuur sensor (optioneel)",
               "pv_production_sensors": "PV-productiesensoren (kWh)"
             },
             "data_description": {
@@ -32,6 +33,7 @@
               "grid_import_sensors": "Cumulatieve kWh afgenomen van het net. Het huishoudverbruik wordt niet ingesteld maar afgeleid: bruto = afname − teruglevering + PV + ontladen − laden, met dit veld, de terugleverings- en PV-velden hieronder en de energietellers van elke batterij.",
               "grid_export_sensors": "Cumulatieve kWh teruggeleverd aan het net. Zonder deze sensor zou PV die naar het net ging worden meegeteld als verbruik dat het huis nooit afnam.",
               "gross_load_sensors": "Alleen als je een meter tussen de omvormer en het huis hebt. Die meet het huishoudverbruik direct, dus als deze is ingesteld wordt de berekening hierboven volledig overgeslagen. Nauwkeuriger dan het optellen van meerdere meters, en de enige bruikbare bron als een term niet meetbaar is — bijvoorbeeld DC-gekoppelde PV zonder DC-teller. Laat anders leeg.",
+              "outdoor_temperature_sensor": "Laat de verbruiksvoorspelling de buitentemperatuur volgen: aanbevolen bij een warmtepomp of andere elektrische verwarming. Elk uur van de dag wordt dan geleerd uit alle laatste 14 dagen in plaats van alleen dezelfde weekdag. De sensor heeft langetermijnstatistieken nodig.",
               "pv_production_sensors": "Cumulatieve kWh van PV-omvormers — de PV-term van diezelfde reconstructie, voor de productie die het huis bediende in plaats van het net. Zonder deze sensor valt de integratie terug op de eigen historie van de PV-voorspelling, die minder nauwkeurig is."
             }
           },
@@ -152,6 +154,7 @@
               "grid_import_sensors": "Netinvoer sensoren (kWh, bijv. DSMR)",
               "grid_export_sensors": "Teruglevering sensoren (kWh, bijv. DSMR)",
               "gross_load_sensors": "Huisverbruik sensoren (kWh, optionele override)",
+              "outdoor_temperature_sensor": "Buitentemperatuur sensor (optioneel)",
               "pv_production_sensors": "PV-productiesensoren (kWh)"
             },
             "data_description": {
@@ -161,6 +164,7 @@
               "grid_import_sensors": "Cumulatieve kWh afgenomen van het net. Het huishoudverbruik wordt niet ingesteld maar afgeleid: bruto = afname − teruglevering + PV + ontladen − laden, met dit veld, de terugleverings- en PV-velden hieronder en de energietellers van elke batterij.",
               "grid_export_sensors": "Cumulatieve kWh teruggeleverd aan het net. Zonder deze sensor zou PV die naar het net ging worden meegeteld als verbruik dat het huis nooit afnam.",
               "gross_load_sensors": "Alleen als je een meter tussen de omvormer en het huis hebt. Die meet het huishoudverbruik direct, dus als deze is ingesteld wordt de berekening hierboven volledig overgeslagen. Nauwkeuriger dan het optellen van meerdere meters, en de enige bruikbare bron als een term niet meetbaar is — bijvoorbeeld DC-gekoppelde PV zonder DC-teller. Laat anders leeg.",
+              "outdoor_temperature_sensor": "Laat de verbruiksvoorspelling de buitentemperatuur volgen: aanbevolen bij een warmtepomp of andere elektrische verwarming. Elk uur van de dag wordt dan geleerd uit alle laatste 14 dagen in plaats van alleen dezelfde weekdag. De sensor heeft langetermijnstatistieken nodig.",
               "pv_production_sensors": "Cumulatieve kWh van PV-omvormers — de PV-term van diezelfde reconstructie, voor de productie die het huis bediende in plaats van het net. Zonder deze sensor valt de integratie terug op de eigen historie van de PV-voorspelling, die minder nauwkeurig is."
             }
           },
