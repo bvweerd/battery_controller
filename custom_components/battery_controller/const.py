@@ -115,6 +115,8 @@ CONF_GRID_EXPORT_SENSORS = "grid_export_sensors"
 # source when the component set is incomplete (e.g. DC-coupled PV with no DC
 # counter). When set, the reconstruction is skipped entirely.
 CONF_GROSS_LOAD_SENSORS = "gross_load_sensors"
+# Optional: lets the consumption forecast follow the outdoor temperature.
+CONF_OUTDOOR_TEMPERATURE_SENSOR = "outdoor_temperature_sensor"
 
 # Legacy keys, retained for the v5 -> v6 migration only.
 CONF_ELECTRICITY_CONSUMPTION_SENSORS = "electricity_consumption_sensors"

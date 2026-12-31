@@ -22,6 +22,7 @@ from .const import (
     CONF_GRID_EXPORT_SENSORS,
     CONF_GRID_IMPORT_SENSORS,
     CONF_GROSS_LOAD_SENSORS,
+    CONF_OUTDOOR_TEMPERATURE_SENSOR,
     CONF_PV_FORECAST_SENSORS,
     CONF_PV_MEASURED_PRODUCTION_SENSOR,
     CONF_PV_PRODUCTION_SENSORS,
@@ -193,6 +194,7 @@ class ForecastCoordinator(DataUpdateCoordinator):
             grid_import_sensors=config.get(CONF_GRID_IMPORT_SENSORS, []),
             grid_export_sensors=config.get(CONF_GRID_EXPORT_SENSORS, []),
             gross_load_sensors=config.get(CONF_GROSS_LOAD_SENSORS, []),
+            outdoor_temperature_sensor=config.get(CONF_OUTDOOR_TEMPERATURE_SENSOR),
             history_days=14,
             base_consumption_kw=0.5,
             pv_production_sensors=reconstruction_pv_sensors,
@@ -806,13 +808,25 @@ class ForecastCoordinator(DataUpdateCoordinator):
         wind_speed_steps = _expand(wind_speed_forecast)
         temperature_steps = _expand(temperature_forecast)
 
+        if weather_data and forecast_start:
+            past = weather_data.get("temperature_past", [])
+            self.consumption_model.update_temperature_offset(
+                {
+                    forecast_start - timedelta(hours=len(past) - i): value
+                    for i, value in enumerate(past)
+                    if value is not None
+                }
+            )
+
         # Consumption forecast via net_load_model (dummy PV so result = pure
         # consumption); the model works in hourly buckets, expanded to steps.
         # It takes its length from the radiation series, which a weather outage
-        # shortens by the hour; consumption does not depend on the weather, so
-        # it keeps its full horizon instead of ending up as a flat default.
+        # shortens by the hour; consumption keeps its full horizon instead of
+        # ending up as a flat default. Hours without a temperature fall back to
+        # the weekday pattern inside the model.
         _, consumption_hourly, _ = self.net_load_model.forecast(
-            [*radiation_forecast, *[0.0] * (48 - len(radiation_forecast))]
+            [*radiation_forecast, *[0.0] * (48 - len(radiation_forecast))],
+            temperature_forecast=temperature_forecast,
         )
         consumption_forecast = [
             value for value in consumption_hourly for _ in range(steps_per_hour)

@@ -22,6 +22,7 @@ from .const import (
     CONF_GRID_EXPORT_SENSORS,
     CONF_GRID_IMPORT_SENSORS,
     CONF_GROSS_LOAD_SENSORS,
+    CONF_OUTDOOR_TEMPERATURE_SENSOR,
     CONF_POWER_CONSUMPTION_SENSORS,
     CONF_POWER_PRODUCTION_SENSORS,
     CONF_PRICE_SENSOR,
@@ -49,6 +50,7 @@ TO_REDACT: set[str] = {
     CONF_GRID_EXPORT_SENSORS,
     CONF_GRID_IMPORT_SENSORS,
     CONF_GROSS_LOAD_SENSORS,
+    CONF_OUTDOOR_TEMPERATURE_SENSOR,
     CONF_POWER_CONSUMPTION_SENSORS,
     CONF_POWER_PRODUCTION_SENSORS,
     CONF_PRICE_SENSOR,
@@ -178,6 +180,9 @@ async def async_get_config_entry_diagnostics(
                     f"{h:02d}_{d}": round(v, 3)
                     for (h, d), v in model._hourly_pattern.items()
                 }
+            # With an outdoor sensor these fits take precedence over the pattern
+            if hasattr(model, "temperature_diagnostics"):
+                forecast_data["consumption_temperature"] = model.temperature_diagnostics
 
     # Optimization coordinator data
     optimization_data = {}

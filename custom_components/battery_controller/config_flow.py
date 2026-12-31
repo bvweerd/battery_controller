@@ -39,6 +39,7 @@ from .const import (
     CONF_MAX_SOC_PERCENT,
     CONF_MIN_SOC_PERCENT,
     CONF_NAME,
+    CONF_OUTDOOR_TEMPERATURE_SENSOR,
     CONF_POWER_CONSUMPTION_SENSORS,
     CONF_POWER_PRODUCTION_SENSORS,
     CONF_PRICE_SENSOR,
@@ -380,6 +381,12 @@ def _build_main_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                 CONF_GROSS_LOAD_SENSORS,
                 description={"suggested_value": d.get(CONF_GROSS_LOAD_SENSORS)},
             ): energy_selector,
+            vol.Optional(
+                CONF_OUTDOOR_TEMPERATURE_SENSOR,
+                description={"suggested_value": d.get(CONF_OUTDOOR_TEMPERATURE_SENSOR)},
+            ): selector(
+                {"entity": {"domain": "sensor", "device_class": "temperature"}}
+            ),
         }
     )
 
@@ -465,6 +472,7 @@ def _extract_main_data(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_GRID_IMPORT_SENSORS: _g(opt, CONF_GRID_IMPORT_SENSORS, []),
         CONF_GRID_EXPORT_SENSORS: _g(opt, CONF_GRID_EXPORT_SENSORS, []),
         CONF_GROSS_LOAD_SENSORS: _g(opt, CONF_GROSS_LOAD_SENSORS, []),
+        CONF_OUTDOOR_TEMPERATURE_SENSOR: _g(opt, CONF_OUTDOOR_TEMPERATURE_SENSOR),
         CONF_PV_PRODUCTION_SENSORS: _g(opt, CONF_PV_PRODUCTION_SENSORS, []),
         # Advanced
         CONF_FIXED_FEED_IN_PRICE: float(
