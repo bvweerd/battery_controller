@@ -865,27 +865,58 @@ class TestEffectivePriceSensor:
             "estimated_from": None,
         }
 
-    def test_forecast_is_split_on_local_days(self, freezer):
+    def test_forecast_covers_whole_local_days(self, freezer):
         midnight = dt_util.start_of_local_day() + timedelta(days=1)
         freezer.move_to(midnight - timedelta(minutes=20))
-        starts = [
-            dt_util.as_utc(midnight + timedelta(minutes=m))
-            for m in (-30, -15, 0, 15, 24 * 60)
-        ]
+        first = dt_util.as_utc(midnight) - timedelta(minutes=30)
         attrs = self._sensor(
             {
-                "price_period_starts": starts,
-                "effective_price_forecast": [0.1, 0.2, 0.3, 0.4, 0.5],
-                "estimated_prices_from": starts[2],
+                "price_period_starts": [
+                    first + timedelta(minutes=15 * i) for i in range(4)
+                ],
+                "effective_price_forecast": [0.1, 0.2, 0.3, 0.4],
+                "estimated_prices_from": dt_util.as_utc(midnight),
                 "price_interval": 15,
             }
         ).extra_state_attributes
-        assert [p["value"] for p in attrs["raw_today"]] == [0.1, 0.2]
-        # The day after tomorrow is left out
-        assert [p["value"] for p in attrs["raw_tomorrow"]] == [0.3, 0.4]
-        assert attrs["raw_today"][1]["end"] == attrs["raw_tomorrow"][0]["start"]
+        today = [p["value"] for p in attrs["raw_today"]]
+        tomorrow = [p["value"] for p in attrs["raw_tomorrow"]]
+        # Position is time: passed and unplanned periods keep their place
+        assert today[-2:] == [0.1, 0.2]
+        assert set(today[:-2]) == {None}
+        assert tomorrow[:2] == [0.3, 0.4]
+        assert set(tomorrow[2:]) == {None}
+        assert attrs["raw_today"][-1]["end"] == attrs["raw_tomorrow"][0]["start"]
         assert attrs["raw_tomorrow"][0]["start"] == midnight.isoformat()
         assert attrs["estimated_from"] == midnight.isoformat()
+
+    @pytest.mark.parametrize(
+        "now, today, tomorrow",
+        [
+            ("2027-01-01T09:00:00+00:00", 96, 96),
+            ("2027-03-28T09:00:00+00:00", 92, 96),  # clock forward today
+            ("2027-10-30T09:00:00+00:00", 96, 100),  # clock back tomorrow
+        ],
+    )
+    def test_day_length_follows_the_clock_change(self, freezer, now, today, tomorrow):
+        zone = dt_util.get_default_time_zone()
+        dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/Amsterdam"))
+        try:
+            freezer.move_to(now)
+            first = dt_util.utcnow()
+            attrs = self._sensor(
+                {
+                    "price_period_starts": [
+                        first + timedelta(minutes=15 * i) for i in range(144)
+                    ],
+                    "effective_price_forecast": [0.1] * 144,
+                    "price_interval": 15,
+                }
+            ).extra_state_attributes
+        finally:
+            dt_util.set_default_time_zone(zone)
+        assert len(attrs["raw_today"]) == today
+        assert len(attrs["raw_tomorrow"]) == tomorrow
 
 
 # ---------------------------------------------------------------------------
