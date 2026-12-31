@@ -7,19 +7,22 @@ per-array device logic, and the platform setup all live here.
 from __future__ import annotations
 
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
-
-from homeassistant.components.sensor import SensorEntity
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.entity import DeviceInfo, EntityCategory
+from homeassistant.util import dt as dt_util
 
 from custom_components.battery_controller.__init__ import BatteryControllerData
 from custom_components.battery_controller.const import (
     ACTION_CHARGING,
     ACTION_DISCHARGING,
     ACTION_IDLE,
+    BATTERY_SUBENTRY_TYPE,
     DOMAIN,
+    PV_SUBENTRY_TYPE,
 )
 from custom_components.battery_controller.sensor import (
     BatteryControlModeSensor,
@@ -39,6 +42,7 @@ from custom_components.battery_controller.sensor import (
     ConsumptionForecastSensor,
     CurrentGridPowerSensor,
     DischargeEfficiencyCalibrationSensor,
+    EffectivePriceSensor,
     NetGridForecastSensor,
     OptimizationStatusSensor,
     PVArrayCalibrationSensor,
@@ -46,16 +50,8 @@ from custom_components.battery_controller.sensor import (
     PVForecastSensor,
     SolarIrradianceSensor,
     WindSpeedSensor,
+    async_setup_entry,
 )
-from custom_components.battery_controller.const import BATTERY_SUBENTRY_TYPE
-from custom_components.battery_controller.const import PV_SUBENTRY_TYPE
-from custom_components.battery_controller.sensor import async_setup_entry
-from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.entity import EntityCategory
-from homeassistant.util import dt as dt_util
-from unittest.mock import patch
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -776,6 +772,15 @@ class TestBatteryDailySavingsSensor:
         attrs = self._sensor(data).extra_state_attributes
         assert attrs["baseline_cost"] == 1.0
         assert attrs["optimized_cost"] == 0.5
+        assert "storage_tax_credit" not in attrs
+
+    def test_storage_tax_attributes_only_when_enabled(self):
+        result = MagicMock(storage_tax_credit_eur=0.2134)
+        attrs = self._sensor(
+            {"grid_energy_share": 0.25, "optimization_result": result}
+        ).extra_state_attributes
+        assert attrs["storage_tax_credit"] == 0.213
+        assert attrs["grid_energy_share"] == 0.25
 
 
 # ---------------------------------------------------------------------------
@@ -804,6 +809,114 @@ class TestBatteryShadowPriceSensor:
             0.20 / 0.9, abs=1e-4
         )
         assert attrs["charge_threshold_eur_kwh"] < attrs["discharge_threshold_eur_kwh"]
+
+    def test_storage_tax_credit_lowers_the_sell_threshold(self):
+        coord = _make_opt_coord(
+            {"shadow_price_eur_kwh": 0.20, "current_export_credit": 0.05}
+        )
+        coord.battery_config.round_trip_efficiency = 0.81
+        sensor = BatteryShadowPriceSensor(coord, _make_device(), _make_entry())
+        attrs = sensor.extra_state_attributes
+        assert attrs["discharge_threshold_eur_kwh"] == pytest.approx(
+            0.20 / 0.9 - 0.05, abs=1e-4
+        )
+
+
+# ---------------------------------------------------------------------------
+# EffectivePriceSensor
+# ---------------------------------------------------------------------------
+
+
+class TestEffectivePriceSensor:
+    def _sensor(self, data=None):
+        return EffectivePriceSensor(
+            _make_opt_coord(data), _make_device(), _make_entry()
+        )
+
+    def _hourly(self, first_start, prices):
+        return self._sensor(
+            {
+                "price_period_starts": [
+                    first_start + timedelta(hours=i) for i in range(len(prices))
+                ],
+                "effective_price_forecast": prices,
+                "price_interval": 60,
+            }
+        )
+
+    def test_state_is_the_current_period(self):
+        start = dt_util.utcnow() - timedelta(minutes=10)
+        assert self._hourly(start, [0.123456, 0.3]).native_value == 0.12346
+
+    def test_paused_plan_moves_on_with_the_clock(self):
+        start = dt_util.utcnow() - timedelta(minutes=70)
+        assert self._hourly(start, [0.1, 0.3]).native_value == 0.3
+
+    def test_unknown_once_the_plan_has_run_out(self):
+        start = dt_util.utcnow() - timedelta(hours=5)
+        assert self._hourly(start, [0.1, 0.3]).native_value is None
+
+    def test_unknown_without_a_plan(self):
+        sensor = self._sensor({})
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {
+            "raw_today": [],
+            "raw_tomorrow": [],
+            "estimated_from": None,
+        }
+
+    def test_forecast_covers_whole_local_days(self, freezer):
+        midnight = dt_util.start_of_local_day() + timedelta(days=1)
+        freezer.move_to(midnight - timedelta(minutes=20))
+        first = dt_util.as_utc(midnight) - timedelta(minutes=30)
+        attrs = self._sensor(
+            {
+                "price_period_starts": [
+                    first + timedelta(minutes=15 * i) for i in range(4)
+                ],
+                "effective_price_forecast": [0.1, 0.2, 0.3, 0.4],
+                "estimated_prices_from": dt_util.as_utc(midnight),
+                "price_interval": 15,
+            }
+        ).extra_state_attributes
+        today = [p["value"] for p in attrs["raw_today"]]
+        tomorrow = [p["value"] for p in attrs["raw_tomorrow"]]
+        # Position is time: passed and unplanned periods keep their place
+        assert today[-2:] == [0.1, 0.2]
+        assert set(today[:-2]) == {None}
+        assert tomorrow[:2] == [0.3, 0.4]
+        assert set(tomorrow[2:]) == {None}
+        assert attrs["raw_today"][-1]["end"] == attrs["raw_tomorrow"][0]["start"]
+        assert attrs["raw_tomorrow"][0]["start"] == midnight.isoformat()
+        assert attrs["estimated_from"] == midnight.isoformat()
+
+    @pytest.mark.parametrize(
+        "now, today, tomorrow",
+        [
+            ("2027-01-01T09:00:00+00:00", 96, 96),
+            ("2027-03-28T09:00:00+00:00", 92, 96),  # clock forward today
+            ("2027-10-30T09:00:00+00:00", 96, 100),  # clock back tomorrow
+        ],
+    )
+    def test_day_length_follows_the_clock_change(self, freezer, now, today, tomorrow):
+        zone = dt_util.get_default_time_zone()
+        dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/Amsterdam"))
+        try:
+            freezer.move_to(now)
+            first = dt_util.utcnow()
+            attrs = self._sensor(
+                {
+                    "price_period_starts": [
+                        first + timedelta(minutes=15 * i) for i in range(144)
+                    ],
+                    "effective_price_forecast": [0.1] * 144,
+                    "price_interval": 15,
+                }
+            ).extra_state_attributes
+        finally:
+            dt_util.set_default_time_zone(zone)
+        assert len(attrs["raw_today"]) == today
+        assert len(attrs["raw_tomorrow"]) == tomorrow
 
 
 # ---------------------------------------------------------------------------
@@ -1156,7 +1269,7 @@ async def test_sensor_async_setup_entry_no_subentries():
 
     # Main entity list added
     assert len(added_calls) >= 1
-    assert len(added_calls[0][0]) == 18  # 18 main sensors
+    assert len(added_calls[0][0]) == 19  # 19 main sensors
 
 
 @pytest.mark.asyncio
@@ -1354,6 +1467,7 @@ _NATIVE_VALUE_SENSORS = [
     (WindSpeedSensor, "forecast"),
     (BatteryDailySavingsSensor, "opt"),
     (BatteryShadowPriceSensor, "opt"),
+    (EffectivePriceSensor, "opt"),
     (CurrentGridPowerSensor, "opt"),
     (BatteryGridSetpointSensor, "opt"),
     (BatteryControlModeSensor, "opt"),
@@ -1366,6 +1480,7 @@ _EXTRA_ATTR_SENSORS = [
     (PVForecastSensor, "forecast"),
     (BatteryDailySavingsSensor, "opt"),
     (BatteryShadowPriceSensor, "opt"),
+    (EffectivePriceSensor, "opt"),
 ]
 
 
@@ -1557,7 +1672,7 @@ def test_pv_array_calibration_is_scoped_to_its_own_array():
     coord = _make_pv_calibration_coord()
     sensor = PVArrayCalibrationSensor(coord, _make_device(), _make_entry(), "pv_east")
 
-    sensor.native_value
+    _ = sensor.native_value
 
     coord.pv_correction.assert_called_with("pv_east")
 

@@ -14,8 +14,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.battery_controller import binary_sensor, number, select
-from custom_components.battery_controller import sensor, switch
+from custom_components.battery_controller import (
+    binary_sensor,
+    number,
+    select,
+    sensor,
+    switch,
+)
 from custom_components.battery_controller.const import (
     BATTERY_SUBENTRY_TYPE,
     CONF_BATTERY_SOC_SENSOR,
@@ -33,7 +38,9 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     yield
 
 
-async def _setup(hass: HomeAssistant) -> tuple[MockConfigEntry, str]:
+async def _setup(
+    hass: HomeAssistant, price: str | None = "0.25"
+) -> tuple[MockConfigEntry, str]:
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Battery Controller",
@@ -56,7 +63,8 @@ async def _setup(hass: HomeAssistant) -> tuple[MockConfigEntry, str]:
             unique_id=None,
         ),
     )
-    hass.states.async_set("sensor.price", "0.25")
+    if price is not None:
+        hass.states.async_set("sensor.price", price)
     hass.states.async_set("sensor.soc", "50", {"unit_of_measurement": "%"})
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()

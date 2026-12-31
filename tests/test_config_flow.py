@@ -2,24 +2,26 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant import config_entries, setup
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
+from custom_components.battery_controller.config_flow import (
+    _battery_subentry_title,
+    _extract_main_data,
+    _pv_subentry_title,
+    _validate_pv_subentry,
+)
 from custom_components.battery_controller.const import (
     BATTERY_SUBENTRY_TYPE,
     DOMAIN,
     PV_SUBENTRY_TYPE,
 )
-from custom_components.battery_controller.config_flow import _battery_subentry_title
-from custom_components.battery_controller.config_flow import _extract_main_data
-from custom_components.battery_controller.config_flow import _pv_subentry_title
-from custom_components.battery_controller.config_flow import _validate_pv_subentry
-from homeassistant.config_entries import ConfigSubentry
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -1241,8 +1243,10 @@ def test_entity_managed_options_covers_every_persisting_entity() -> None:
     list, so adding an entity without updating the tuple fails here instead of
     in someone's installation.
     """
-    from custom_components.battery_controller import number as number_platform
-    from custom_components.battery_controller import select as select_platform
+    from custom_components.battery_controller import (
+        number as number_platform,
+        select as select_platform,
+    )
     from custom_components.battery_controller.const import ENTITY_MANAGED_OPTIONS
 
     persisted = {
@@ -1375,3 +1379,143 @@ def test_fixed_feed_in_price_may_be_negative() -> None:
     )
 
     assert validated["advanced"]["fixed_feed_in_price"] == -0.1
+
+
+async def test_abandoned_setup_does_not_block_a_new_one(hass: HomeAssistant) -> None:
+    """Closing the browser tab leaves a flow behind; setup must still open."""
+    for _ in range(2):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "user"}
+        )
+        assert result["type"] == "form"
+
+
+# ---------------------------------------------------------------------------
+# Storage tax credit
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("section", "credit", "start"),
+    [
+        (None, 0.0, "2027-01-01"),
+        ({"storage_tax_credit": 0.1065}, 0.1065, "2027-01-01"),
+        ({"storage_tax_start": "2026-03-01"}, 0.0, "2027-01-01"),
+        ({"storage_tax_start": "2027-07-01"}, 0.0, "2027-07-01"),
+    ],
+)
+async def test_storage_tax_options(
+    hass: HomeAssistant,
+    v4_config_entry: config_entries.ConfigEntry,
+    mock_api_connection: Any,
+    section: dict | None,
+    credit: float,
+    start: str,
+) -> None:
+    """Off by default for an existing entry, and never before 2027."""
+    assert "storage_tax_credit" not in v4_config_entry.data
+    result = await hass.config_entries.options.async_init(v4_config_entry.entry_id)
+    user_input: dict = {"sensors": {"price_sensor": "sensor.price"}}
+    if section is not None:
+        user_input["storage_tax"] = section
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert v4_config_entry.options["storage_tax_credit"] == credit
+    assert v4_config_entry.options["storage_tax_start"] == start
+
+
+# ---------------------------------------------------------------------------
+# The unit of the price sensors
+# ---------------------------------------------------------------------------
+
+
+async def _submit_prices(hass: HomeAssistant, flow_id: str, **sensors: str) -> dict:
+    user_input = {"sensors": {"price_sensor": sensors["price"]}}
+    if "feed_in" in sensors:
+        user_input["optional_sensors"] = {"feed_in_price_sensor": sensors["feed_in"]}
+    with (
+        patch(
+            "custom_components.battery_controller.config_flow._test_api_connection",
+            return_value=None,
+        ),
+        patch(
+            "custom_components.battery_controller.async_setup_entry", return_value=True
+        ),
+    ):
+        return await hass.config_entries.flow.async_configure(
+            flow_id, user_input=user_input
+        )
+
+
+async def _open_setup(hass: HomeAssistant) -> str:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    return result["flow_id"]
+
+
+@pytest.mark.parametrize("unit", ["€/m³", "EUR/m3", "€/GJ", "kWh", "W", "%", "°C"])
+async def test_a_sensor_of_something_else_is_refused(
+    hass: HomeAssistant, unit: str
+) -> None:
+    """A gas price was accepted as the electricity price, without a word."""
+    hass.states.async_set("sensor.other", "1.31", {"unit_of_measurement": unit})
+    flow_id = await _open_setup(hass)
+    for _ in range(2):
+        result = await _submit_prices(hass, flow_id, price="sensor.other")
+        assert result["errors"] == {"base": "price_unit_wrong"}
+        assert result["description_placeholders"] == {
+            "sensor": "sensor.other",
+            "unit": unit,
+        }
+    # The form keeps what was entered.
+    section_schema = result["data_schema"].schema["sensors"].schema.schema
+    (price_field,) = section_schema
+    assert price_field.description == {"suggested_value": "sensor.other"}
+
+
+@pytest.mark.parametrize("unit", ["€/kWh", "EUR/MWh", "öre/kWh", "SEK per kWh", None])
+async def test_electricity_prices_are_accepted(
+    hass: HomeAssistant, unit: str | None
+) -> None:
+    attributes = {} if unit is None else {"unit_of_measurement": unit}
+    hass.states.async_set("sensor.price", "0.2", attributes)
+    result = await _submit_prices(hass, await _open_setup(hass), price="sensor.price")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_an_unrecognised_unit_is_accepted_the_second_time(
+    hass: HomeAssistant,
+) -> None:
+    hass.states.async_set("sensor.price", "0.2", {"unit_of_measurement": "EUR"})
+    hass.states.async_set("sensor.price_2", "0.2", {"unit_of_measurement": "tariff"})
+    flow_id = await _open_setup(hass)
+    result = await _submit_prices(hass, flow_id, price="sensor.price")
+    assert result["errors"] == {"base": "price_unit_unknown"}
+    # Another sensor than the one warned about is a new question.
+    result = await _submit_prices(hass, flow_id, price="sensor.price_2")
+    assert result["errors"] == {"base": "price_unit_unknown"}
+    result = await _submit_prices(hass, flow_id, price="sensor.price_2")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_the_feed_in_price_is_checked_too(hass: HomeAssistant) -> None:
+    hass.states.async_set("sensor.gas", "1.31", {"unit_of_measurement": "€/m³"})
+    result = await _submit_prices(
+        hass, await _open_setup(hass), price="sensor.price", feed_in="sensor.gas"
+    )
+    assert result["errors"] == {"base": "price_unit_wrong"}
+
+
+async def test_the_options_refuse_a_gas_price(
+    hass: HomeAssistant, v4_config_entry: config_entries.ConfigEntry
+) -> None:
+    hass.states.async_set("sensor.gas", "1.31", {"unit_of_measurement": "€/m³"})
+    result = await hass.config_entries.options.async_init(v4_config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"sensors": {"price_sensor": "sensor.gas"}}
+    )
+    assert result["errors"] == {"base": "price_unit_wrong"}
+    assert v4_config_entry.options == {}

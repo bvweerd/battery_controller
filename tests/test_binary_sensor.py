@@ -5,13 +5,12 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from custom_components.battery_controller.binary_sensor import async_setup_entry
 from homeassistant.helpers.entity import DeviceInfo
-
 
 from custom_components.battery_controller.binary_sensor import (
     PVCurtailmentSensor,
     UseMaxPowerSensor,
+    async_setup_entry,
 )
 from custom_components.battery_controller.const import DOMAIN
 

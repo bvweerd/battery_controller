@@ -13,6 +13,7 @@
       "wind_speed_ms": { "default": "mdi:weather-windy" },
       "daily_savings": { "default": "mdi:currency-eur" },
       "shadow_price": { "default": "mdi:battery-arrow-up" },
+      "effective_price": { "default": "mdi:cash-clock" },
       "current_grid_power": { "default": "mdi:transmission-tower" },
       "battery_setpoint": { "default": "mdi:battery-arrow-up-down" },
       "control_mode": { "default": "mdi:tune" },

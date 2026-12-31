@@ -8,17 +8,17 @@ controller target next to the raw optimizer recommendation.
 
 import json
 import math
-import sys
 import os
+import sys
 
 # Add parent directory so we can import the actual optimizer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from custom_components.battery_controller.optimizer import (
-    optimize_battery_schedule,
-    calculate_step_cost,
-)
 from custom_components.battery_controller.battery_model import BatteryConfig
+from custom_components.battery_controller.optimizer import (
+    calculate_step_cost,
+    optimize_battery_schedule,
+)
 
 
 def load_inputs(path):
@@ -371,7 +371,7 @@ def main():
         total_extra_cost = 0.0
         all_feasible = True
 
-        for t, action_w_or_max, label in plan_steps:
+        for t, action_w_or_max, _label in plan_steps:
             dt = step_durations_hours[t]
             price = price_forecast[t]
             feed_in = feed_in_forecast[t]

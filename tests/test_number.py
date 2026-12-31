@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+from homeassistant.helpers.entity import DeviceInfo
 
 from custom_components.battery_controller.const import (
     CONF_DEGRADATION_COST_PER_CYCLE,
@@ -26,9 +27,8 @@ from custom_components.battery_controller.number import (
     ManualPowerSetpointNumber,
     MinPriceSpreadNumber,
     ZeroGridDeadbandNumber,
+    async_setup_entry,
 )
-from custom_components.battery_controller.number import async_setup_entry
-from homeassistant.helpers.entity import DeviceInfo
 
 
 def _make_hass():

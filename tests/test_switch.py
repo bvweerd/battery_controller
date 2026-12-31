@@ -5,12 +5,14 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-from custom_components.battery_controller.const import DOMAIN
-from custom_components.battery_controller.switch import BatteryOptimizationSwitch
-from custom_components.battery_controller.switch import async_setup_entry
 from homeassistant.const import STATE_ON
 from homeassistant.helpers.entity import DeviceInfo
+
+from custom_components.battery_controller.const import DOMAIN
+from custom_components.battery_controller.switch import (
+    BatteryOptimizationSwitch,
+    async_setup_entry,
+)
 
 
 def _make_hass():
@@ -106,7 +108,8 @@ async def test_turn_off_clears_is_on():
     assert switch.is_on is False
     assert switch.coordinator.optimization_enabled is False
     switch.async_write_ha_state.assert_called_once()
-    switch.coordinator.async_request_refresh.assert_not_called()
+    # The refresh is what stands a running charge down without a real-time loop.
+    switch.coordinator.async_request_refresh.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------

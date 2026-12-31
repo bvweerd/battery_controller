@@ -18,53 +18,52 @@ from .const import (
     CONF_BATTERY_ENERGY_CHARGED_SENSOR,
     CONF_BATTERY_ENERGY_DISCHARGED_SENSOR,
     CONF_BATTERY_POWER_SENSOR,
-    CONF_NAME,
     CONF_BATTERY_SOC_SENSOR,
     CONF_CAPACITY_KWH,
+    CONF_CHARGE_EFFICIENCY_CURVE,
+    CONF_DISCHARGE_EFFICIENCY_CURVE,
     CONF_ELECTRICITY_CONSUMPTION_SENSORS,
     CONF_ELECTRICITY_PRODUCTION_SENSORS,
+    CONF_FEED_IN_PRICE_SENSOR,
+    CONF_FIXED_FEED_IN_PRICE,
     CONF_GRID_EXPORT_SENSORS,
     CONF_GRID_IMPORT_SENSORS,
     CONF_GROSS_LOAD_SENSORS,
-    CONF_FEED_IN_PRICE_SENSOR,
-    CONF_PV_PRODUCTION_SENSORS,
-    CONF_FIXED_FEED_IN_PRICE,
     CONF_HIGH_SOC_CHARGE_THRESHOLD_PCT,
     CONF_HIGH_SOC_MAX_CHARGE_KW,
     CONF_LOW_SOC_DISCHARGE_THRESHOLD_PCT,
     CONF_LOW_SOC_MAX_DISCHARGE_KW,
     CONF_MAX_CHARGE_POWER_KW,
     CONF_MAX_DISCHARGE_POWER_KW,
+    CONF_MAX_GRID_POWER_KW,
     CONF_MAX_SOC_PERCENT,
     CONF_MIN_SOC_PERCENT,
+    CONF_NAME,
     CONF_POWER_CONSUMPTION_SENSORS,
     CONF_POWER_PRODUCTION_SENSORS,
-    CONF_CHARGE_EFFICIENCY_CURVE,
-    CONF_DISCHARGE_EFFICIENCY_CURVE,
     CONF_PRICE_SENSOR,
     CONF_PV_DC_EFFICIENCY,
     CONF_PV_FORECAST_SENSORS,
     CONF_PV_MEASURED_PRODUCTION_SENSOR,
+    CONF_PV_PRODUCTION_SENSORS,
     CONF_ROUND_TRIP_EFFICIENCY,
-    CONF_MAX_GRID_POWER_KW,
+    CONF_STORAGE_TAX_CREDIT,
+    CONF_STORAGE_TAX_START,
     CONF_ZERO_GRID_ENABLED,
     CONF_ZERO_GRID_RESPONSE_TIME_S,
     DEFAULT_CAPACITY_KWH,
-    DEFAULT_FIXED_FEED_IN_PRICE,
-    DEFAULT_HIGH_SOC_CHARGE_THRESHOLD_PCT,
-    DEFAULT_HIGH_SOC_MAX_CHARGE_KW,
-    DEFAULT_LOW_SOC_DISCHARGE_THRESHOLD_PCT,
-    DEFAULT_LOW_SOC_MAX_DISCHARGE_KW,
-    DEFAULT_MAX_CHARGE_POWER_KW,
-    DEFAULT_MAX_DISCHARGE_POWER_KW,
-    DEFAULT_MAX_SOC_PERCENT,
-    DEFAULT_MIN_SOC_PERCENT,
     DEFAULT_CHARGE_EFFICIENCY_CURVE,
     DEFAULT_DISCHARGE_EFFICIENCY_CURVE,
+    DEFAULT_FIXED_FEED_IN_PRICE,
+    DEFAULT_MAX_CHARGE_POWER_KW,
+    DEFAULT_MAX_DISCHARGE_POWER_KW,
     DEFAULT_MAX_GRID_POWER_KW,
+    DEFAULT_MAX_SOC_PERCENT,
+    DEFAULT_MIN_SOC_PERCENT,
     DEFAULT_PV_DC_EFFICIENCY,
     DEFAULT_PV_ORIENTATION_DEG,
     DEFAULT_PV_TILT_DEG,
+    DEFAULT_STORAGE_TAX_CREDIT,
     DEFAULT_ZERO_GRID_ENABLED,
     DEFAULT_ZERO_GRID_RESPONSE_TIME_S,
     DOMAIN,
@@ -72,6 +71,8 @@ from .const import (
     PV_SUBENTRY_TYPE,
 )
 from .efficiency_curve import parse_efficiency_curve
+from .helpers import price_unit_problem
+from .storage_tax import STORAGE_TAX_START, parse_start_date
 
 if TYPE_CHECKING:
     # Home Assistant 2026.10+ validates with probatio and aliases voluptuous to it
@@ -256,11 +257,11 @@ def _validate_battery_subentry(user_input: dict[str, Any]) -> dict[str, Any]:
         if validated.get(optional_sensor):
             result[optional_sensor] = validated[optional_sensor]
     # SoC-dependent derating: only store when explicitly provided
-    for key, default in (
-        (CONF_HIGH_SOC_CHARGE_THRESHOLD_PCT, DEFAULT_HIGH_SOC_CHARGE_THRESHOLD_PCT),
-        (CONF_HIGH_SOC_MAX_CHARGE_KW, DEFAULT_HIGH_SOC_MAX_CHARGE_KW),
-        (CONF_LOW_SOC_DISCHARGE_THRESHOLD_PCT, DEFAULT_LOW_SOC_DISCHARGE_THRESHOLD_PCT),
-        (CONF_LOW_SOC_MAX_DISCHARGE_KW, DEFAULT_LOW_SOC_MAX_DISCHARGE_KW),
+    for key in (
+        CONF_HIGH_SOC_CHARGE_THRESHOLD_PCT,
+        CONF_HIGH_SOC_MAX_CHARGE_KW,
+        CONF_LOW_SOC_DISCHARGE_THRESHOLD_PCT,
+        CONF_LOW_SOC_MAX_DISCHARGE_KW,
     ):
         if key in validated:
             result[key] = float(validated[key])
@@ -411,6 +412,20 @@ def _build_main_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
         }
     )
 
+    storage_tax_schema = vol.Schema(
+        {
+            vol.Optional(
+                CONF_STORAGE_TAX_CREDIT,
+                default=d.get(CONF_STORAGE_TAX_CREDIT, DEFAULT_STORAGE_TAX_CREDIT),
+                description={"suggested_value": d.get(CONF_STORAGE_TAX_CREDIT)},
+            ): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=1.0)),
+            vol.Optional(
+                CONF_STORAGE_TAX_START,
+                default=d.get(CONF_STORAGE_TAX_START, STORAGE_TAX_START.isoformat()),
+            ): selector({"date": {}}),
+        }
+    )
+
     return vol.Schema(
         {
             vol.Required("sensors"): section(sensors_schema, {"collapsed": False}),
@@ -418,6 +433,9 @@ def _build_main_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                 optional_sensors_schema, {"collapsed": True}
             ),
             vol.Optional("advanced"): section(advanced_schema, {"collapsed": True}),
+            vol.Optional("storage_tax"): section(
+                storage_tax_schema, {"collapsed": True}
+            ),
         }
     )
 
@@ -431,6 +449,7 @@ def _extract_main_data(user_input: dict[str, Any]) -> dict[str, Any]:
     sensors = user_input.get("sensors", {})
     opt = user_input.get("optional_sensors", {})
     adv = user_input.get("advanced", {})
+    tax = user_input.get("storage_tax", {})
 
     def _g(sect: dict[str, Any], key: str, default: Any = None) -> Any:
         """Get from section dict, falling back to top-level (flat layout)."""
@@ -460,6 +479,13 @@ def _extract_main_data(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_MAX_GRID_POWER_KW: float(
             _g(adv, CONF_MAX_GRID_POWER_KW, DEFAULT_MAX_GRID_POWER_KW)
         ),
+        # Storage tax credit
+        CONF_STORAGE_TAX_CREDIT: float(
+            _g(tax, CONF_STORAGE_TAX_CREDIT, DEFAULT_STORAGE_TAX_CREDIT)
+        ),
+        CONF_STORAGE_TAX_START: parse_start_date(
+            _g(tax, CONF_STORAGE_TAX_START)
+        ).isoformat(),
     }
 
 
@@ -732,7 +758,38 @@ async def async_migrate_entry(
     return True
 
 
-class BatteryControllerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class _PriceUnitCheck:
+    """Refuses a price sensor that measures something else."""
+
+    hass: HomeAssistant
+    _confirmed_units: tuple[tuple[str, str], ...] = ()
+
+    def _price_unit_error(self, data: dict[str, Any]) -> tuple[str, dict[str, str]]:
+        """Return an error key ("" if none) and its placeholders.
+
+        A unit that is not recognised only warns: submitting the same sensors
+        again accepts them.
+        """
+        unknown = []
+        for key in (CONF_PRICE_SENSOR, CONF_FEED_IN_PRICE_SENSOR):
+            state = self.hass.states.get(data.get(key) or "")
+            problem = price_unit_problem(state)
+            if state is None or problem is None:
+                continue
+            unit = str(state.attributes["unit_of_measurement"])
+            if problem == "price_unit_wrong":
+                return problem, {"sensor": state.entity_id, "unit": unit}
+            unknown.append((state.entity_id, unit))
+        if not unknown or tuple(unknown) == self._confirmed_units:
+            return "", {}
+        self._confirmed_units = tuple(unknown)
+        sensor, unit = unknown[0]
+        return "price_unit_unknown", {"sensor": sensor, "unit": unit}
+
+
+class BatteryControllerConfigFlow(
+    _PriceUnitCheck, config_entries.ConfigFlow, domain=DOMAIN
+):
     """Handle a config flow for Battery Controller."""
 
     VERSION = 6
@@ -752,14 +809,20 @@ class BatteryControllerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the initial setup."""
-        await self.async_set_unique_id(DOMAIN)
+        # A form left open in a closed browser tab must not block a new attempt.
+        await self.async_set_unique_id(DOMAIN, raise_on_progress=False)
         self._abort_if_unique_id_configured()
 
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        data: dict[str, Any] = {}
         if user_input is not None:
             data = _extract_main_data(user_input)
+            unit_error, placeholders = self._price_unit_error(data)
             if not data.get(CONF_PRICE_SENSOR):
                 errors["base"] = "missing_required"
+            elif unit_error:
+                errors["base"] = unit_error
             else:
                 error = await _test_api_connection(self.hass)
                 if error:
@@ -771,8 +834,9 @@ class BatteryControllerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=_build_main_schema(),
+            data_schema=_build_main_schema(data),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     @staticmethod
@@ -784,7 +848,7 @@ class BatteryControllerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return BatteryControllerOptionsFlowHandler()
 
 
-class BatteryControllerOptionsFlowHandler(config_entries.OptionsFlow):
+class BatteryControllerOptionsFlowHandler(_PriceUnitCheck, config_entries.OptionsFlow):
     """Handle options flow for Battery Controller."""
 
     async def async_step_init(
@@ -792,10 +856,15 @@ class BatteryControllerOptionsFlowHandler(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         """Handle reconfiguration."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        data: dict[str, Any] = {}
         if user_input is not None:
             data = _extract_main_data(user_input)
+            unit_error, placeholders = self._price_unit_error(data)
             if not data.get(CONF_PRICE_SENSOR):
                 errors["base"] = "missing_required"
+            elif unit_error:
+                errors["base"] = unit_error
             else:
                 # Preserve the options that entities own (see
                 # ENTITY_MANAGED_OPTIONS). This form does not render them, so
@@ -806,15 +875,12 @@ class BatteryControllerOptionsFlowHandler(config_entries.OptionsFlow):
                         data.setdefault(key, self.config_entry.options[key])
                 return self.async_create_entry(title="", data=data)
 
-        # Build defaults from existing config
-        defaults: dict[str, Any] = {}
-        for key, val in self.config_entry.data.items():
-            defaults[key] = val
-        for key, val in self.config_entry.options.items():
-            defaults[key] = val
+        # What was just entered, else the existing config.
+        defaults = {**self.config_entry.data, **self.config_entry.options, **data}
 
         return self.async_show_form(
             step_id="init",
             data_schema=_build_main_schema(defaults),
             errors=errors,
+            description_placeholders=placeholders,
         )

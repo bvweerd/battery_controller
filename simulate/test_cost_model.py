@@ -8,13 +8,13 @@ This test checks whether that creates a bias in the economics.
 """
 
 import math
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from custom_components.battery_controller.optimizer import calculate_step_cost
 from custom_components.battery_controller.battery_model import BatteryConfig
+from custom_components.battery_controller.optimizer import calculate_step_cost
 
 battery = BatteryConfig(
     capacity_kwh=2.12,

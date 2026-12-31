@@ -1,19 +1,35 @@
 version: 2
 updates:
-  # Update Python dependencies from requirements.txt or setup.py
   - package-ecosystem: "pip"
-    directory: "/"              # root of your repo
+    directory: "/"
     schedule:
-      interval: "weekly"        # check weekly
-    open-pull-requests-limit: 5 # maximum number of open PRs at once
+      interval: "weekly"
     commit-message:
       prefix: "deps"
+    groups:
+      python:
+        patterns: ["*"]
 
-  # Update GitHub Actions workflows as well
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps"
+    groups:
+      npm:
+        patterns: ["*"]
+      # Security updates are only grouped when a group says so.
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
     commit-message:
       prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]

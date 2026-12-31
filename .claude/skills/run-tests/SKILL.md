@@ -3,10 +3,9 @@ name: run-tests
 description: Run the full test suite and provide a summary
 ---
 
-# Run Tests
+# Run tests
 
-1. Run: `python -m pytest tests/ -v --tb=short 2>&1`
-2. Summary: how many tests passed/failed/skipped
-3. On failure: show only the FAILED/ERROR lines with full traceback
-4. For snapshot failures: suggest `python -m pytest tests/ --snapshot-update` to regenerate
-5. Suggest fixes for repeated failures
+1. `python -m pytest tests/ -v --tb=short`
+2. Report how many passed, failed and were skipped.
+3. For failures, show only the FAILED and ERROR lines with their traceback, and suggest a fix.
+4. For snapshot failures, suggest `--snapshot-update` only if the change was intended.

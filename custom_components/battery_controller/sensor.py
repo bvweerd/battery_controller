@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 from homeassistant.components.sensor import (
@@ -12,9 +12,9 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -69,6 +69,7 @@ async def async_setup_entry(
             # Financial sensors
             BatteryDailySavingsSensor(optimization_coordinator, device, entry),
             BatteryShadowPriceSensor(optimization_coordinator, device, entry),
+            EffectivePriceSensor(optimization_coordinator, device, entry),
             # Grid control sensors
             CurrentGridPowerSensor(optimization_coordinator, device, entry),
             BatteryGridSetpointSensor(optimization_coordinator, device, entry),
@@ -575,10 +576,17 @@ class BatteryDailySavingsSensor(BatteryControllerSensor):
     def extra_state_attributes(self) -> dict[str, Any]:
         if self.coordinator.data is None:
             return {}
-        return {
+        attrs = {
             "baseline_cost": round(self.coordinator.data.get("baseline_cost", 0.0), 3),
             "optimized_cost": round(self.coordinator.data.get("total_cost", 0.0), 3),
         }
+        grid_share = self.coordinator.data.get("grid_energy_share")
+        result = self.coordinator.data.get("optimization_result")
+        if grid_share is not None and result is not None:
+            # An estimate; the supplier decides whether the credit is paid.
+            attrs["storage_tax_credit"] = round(result.storage_tax_credit_eur, 3)
+            attrs["grid_energy_share"] = round(grid_share, 3)
+        return attrs
 
 
 class BatteryShadowPriceSensor(BatteryControllerSensor):
@@ -612,17 +620,114 @@ class BatteryShadowPriceSensor(BatteryControllerSensor):
         shadow_price = self.coordinator.data.get("shadow_price_eur_kwh", 0.0)
         rte = self.coordinator.battery_config.round_trip_efficiency
         sqrt_rte_val = rte**0.5
+        export_credit = self.coordinator.data.get("current_export_credit", 0.0)
         return {
             "shadow_price_eur_kwh": shadow_price,
             # Minimum sell price at which discharging/exporting captures full value:
             # 1 kWh drawn from the battery reaches the meter as sqrt(RTE) kWh, so
             # the sell price must exceed lambda / sqrt(RTE) to beat holding it.
+            # A storage tax credit comes on top of the sell price.
             "discharge_threshold_eur_kwh": (
-                round(shadow_price / sqrt_rte_val, 4) if sqrt_rte_val > 0 else None
+                round(shadow_price / sqrt_rte_val - export_credit, 4)
+                if sqrt_rte_val > 0
+                else None
             ),
             # Maximum buy price at which charging is still economically justified:
             # 1 kWh bought stores only sqrt(RTE) kWh, worth lambda * sqrt(RTE).
             "charge_threshold_eur_kwh": round(shadow_price * sqrt_rte_val, 4),
+        }
+
+
+class EffectivePriceSensor(BatteryControllerSensor):
+    """Price of one more kWh of consumption, given the forecasts and the plan.
+
+    See effective_prices. It assumes that the battery follows the plan, so it
+    does not reflect a manual setpoint.
+    """
+
+    _attr_translation_key = "effective_price"
+    _attr_native_unit_of_measurement = "EUR/kWh"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    # Long lists that change every run: keep them out of the recorder.
+    _unrecorded_attributes = frozenset({"raw_today", "raw_tomorrow"})
+    _key = "effective_price"
+
+    def _periods(self) -> list[tuple[datetime, datetime, float]]:
+        """Start, end and price of every planned period that is not over yet.
+
+        A paused optimizer keeps publishing its last plan, so the first entry
+        of that plan is not necessarily the current one.
+        """
+        data = self.coordinator.data or {}
+        length = timedelta(minutes=data.get("price_interval") or 60)
+        now = dt_util.utcnow()
+        return [
+            (start, start + length, price)
+            for start, price in zip(
+                data.get("price_period_starts", []),
+                data.get("effective_price_forecast", []),
+            )
+            if start + length > now
+        ]
+
+    @property
+    def native_value(self) -> float | None:
+        periods = self._periods()
+        if not periods or periods[0][0] > dt_util.utcnow():
+            return None
+        return round(periods[0][2], 5)
+
+    @staticmethod
+    def _whole_day(
+        day: datetime, periods: list[tuple[datetime, datetime, float]]
+    ) -> list[dict[str, Any]]:
+        """Every period of a local day; empty when the plan does not reach it.
+
+        Price cards often place values by position instead of by time, so a
+        period without a plan (it is over, or beyond the horizon) keeps its
+        place with the value None.
+        """
+        midnight = dt_util.as_utc(day)
+        next_midnight = dt_util.as_utc(day + timedelta(days=1))
+        planned = {
+            start: price
+            for start, _, price in periods
+            if midnight <= start < next_midnight
+        }
+        if not planned:
+            return []
+        length = periods[0][1] - periods[0][0]
+        entries: list[dict[str, Any]] = []
+        start = midnight
+        while start < next_midnight:
+            price = planned.get(start)
+            entries.append(
+                {
+                    "start": dt_util.as_local(start).isoformat(),
+                    "end": dt_util.as_local(start + length).isoformat(),
+                    "value": None if price is None else round(price, 5),
+                }
+            )
+            start += length
+        return entries
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Forecast in the Nord Pool format, which many price cards can read."""
+        if self.coordinator.data is None:
+            return {}
+        periods = self._periods()
+        # Local midnights: adding a day to a zoned datetime keeps the wall clock,
+        # also on the days the clock changes.
+        today = dt_util.start_of_local_day()
+        estimated_from = self.coordinator.data.get("estimated_prices_from")
+        return {
+            "raw_today": self._whole_day(today, periods),
+            "raw_tomorrow": self._whole_day(today + timedelta(days=1), periods),
+            # Later prices are not published yet but estimated from history.
+            "estimated_from": (
+                dt_util.as_local(estimated_from).isoformat() if estimated_from else None
+            ),
         }
 
 
@@ -860,13 +965,23 @@ class OptimizationStatusSensor(BatteryControllerSensor):
     _key = "optimization_status"
 
     @property
+    def available(self) -> bool:
+        """Stay readable while the optimizer fails: this says why it does."""
+        return True
+
+    @property
     def native_value(self) -> str:
         """Return the native value of the sensor."""
         if self.coordinator.data is None:
             return "initializing"
         if not self.coordinator.optimization_enabled:
             return "disabled"
-        if not self.coordinator.last_update_success:
+        # The reason, not only last_update_success: the real-time loop sets that
+        # flag back to True on its next publish, seconds after a failed run.
+        if (
+            not self.coordinator.last_update_success
+            or self.coordinator.last_failure_reason
+        ):
             return "failed"
         last_success = self.coordinator.last_success_time
         if last_success is not None:
@@ -907,6 +1022,7 @@ class OptimizationStatusSensor(BatteryControllerSensor):
         attrs: dict[str, Any] = {
             "last_update_success": self.coordinator.last_update_success,
             "failure_reason": self.coordinator.last_failure_reason,
+            "stand_down_reason": self.coordinator.stand_down_reason,
             "last_success": str(last_success) if last_success else None,
             "age_minutes": age_minutes,
             "update_interval_minutes": interval.total_seconds() / 60,

@@ -1,118 +1,60 @@
 # Glossary
 
-Terms used throughout this documentation, the diagnostics file and the analyzer.
+**AC-coupled / DC-coupled**
+:   Whether a PV array has its own inverter, or feeds the DC bus of the battery inverter. See
+    [the configuration](configuration.md#ac-coupled-versus-dc-coupled).
 
-### Arbitrage
+**Arbitrage**
+:   Storing energy when it is cheap and using it when it is expensive.
 
-Buying energy when it is cheap and using it when it is expensive. The battery is the
-store; the profit is the price spread minus efficiency losses and wear.
+**Commitment filter**
+:   Keeps an active charge or discharge for the rest of its price period.
 
-### Backward induction
+**Cold-start curve**
+:   The built-in consumption pattern used until your own is learned: about 3500 kWh a year,
+    0.4 kW on average, with a morning and an evening peak.
 
-The way the DP is solved: start at the end of the horizon, where the value of stored
-energy is known, and work backwards computing the best action for every state. See
-[the algorithm page](algorithm.md).
+**Degradation cost**
+:   The price of battery wear per full cycle.
 
-### Commitment filter
+**DP (dynamic programming)**
+:   The optimization method: it computes the best action for every time step and SoC, from the
+    end of the horizon backwards. See [the algorithm](algorithm.md).
 
-A post-processing step that keeps an active charge or discharge locked within the same
-price period, so the controller does not chatter between actions on small input changes.
-It is why `battery_setpoint` can hold steady while `optimal_power` suggests something
-else.
+**Feed-in price**
+:   What you receive for exported energy.
 
-### Cold-start curve
+**GHI (global horizontal irradiance)**
+:   Solar radiation on a horizontal surface, in W/m².
 
-The built-in consumption pattern used before anything has been learned from your own
-sensors: ≈3500 kWh/year, ~0.4 kW average, with a morning and evening peak. If your
-forecast looks suspiciously like a generic household, this is what you are seeing.
+**Horizon**
+:   The period the optimizer plans, up to 36 hours. It moves along with every run.
 
-### DC-coupled / AC-coupled
+**Household load (gross load)**
+:   Everything the house uses, from the grid, PV or the battery.
 
-Whether a PV array feeds the battery inverter's DC bus directly (DC-coupled, ~97 %
-efficient, MPPT only) or passes through its own inverter first (AC-coupled, ~85 %). The
-distinction changes the efficiency path in the cost function, so it is not cosmetic.
+**Micro-cycle and oscillation filter**
+:   Clean-up of the plan after the DP: very small blocks, and trades that do not cover their
+    cost.
 
-### Degradation cost
+**Net load**
+:   Household load minus PV.
 
-The modelled cost of battery wear per full charge+discharge cycle, in EUR. Part of the
-optimizer's cost function, so a trade must beat wear as well as efficiency losses to be
-scheduled.
+**RTE (round-trip efficiency)**
+:   Energy out divided by energy in over a full cycle. 90 % is about 94.87 % in each direction.
 
-### DP (dynamic programming)
+**Shadow price (λ)**
+:   The value of one more kWh in the battery now. Available as **Shadow Price of Storage**.
 
-The optimization technique used. The planning horizon is discretized into time steps and
-SoC states, and the best action is computed for every combination — which is what allows
-the optimizer to reserve capacity now for a better opportunity later.
+**SoC (state of charge)**
+:   How full the battery is, in % or kWh.
 
-### Feed-in price
+**Stand-down**
+:   Holding the battery at 0 W because an input is missing. See
+    [when the battery is stood down](inverter-control.md#when-the-battery-is-stood-down).
 
-The price you receive for exported energy. Never allowed to be missing: when no feed-in
-sensor is configured, the **Fixed feed-in price** is used, because falling back to the
-grid price would make PV arbitrage look unprofitable.
+**Terminal condition**
+:   The value given to energy left at the end of the horizon.
 
-### GHI (global horizontal irradiance)
-
-Solar radiation on a horizontal surface, in W/m², fetched from open-meteo.com. Drives the
-internal PV model and is one of the features of the historical price model.
-
-### Historical price model
-
-A self-learning model that estimates prices from recorder history, keyed on hour,
-weekday, irradiance and wind speed. Used before day-ahead prices publish (~13:00 CET) and
-to extend the horizon when live prices cover less than 24 hours.
-
-### Horizon
-
-The forward window the optimizer plans over — rolling, 24 to 36 hours. Decisions near the
-end of the horizon lean on the terminal condition rather than on explicit prices.
-
-### Idle
-
-A scheduled action, not an absence of one: the DP has decided that neither charging nor
-discharging beats doing nothing in this step.
-
-### Net load
-
-`consumption − PV`. What the house needs from the grid or the battery. The consumption
-term is **gross** household load, which the integration derives from your meters as
-`import − export + PV + discharge − charge` rather than asking you for it.
-
-### Oscillation filter
-
-A post-DP pass that removes charge↔discharge pairs whose price spread is too small to
-cover twice the degradation cost plus the minimum spread, adjusted for round-trip
-efficiency. Prevents the plan from trading against itself within a couple of hours.
-
-### RTE (round-trip efficiency)
-
-Energy out divided by energy in over a full cycle. Split as `√RTE` per direction, so
-charge efficiency × discharge efficiency reproduces the round trip. A 90 % RTE therefore
-means ≈94.87 % each way.
-
-### Rolling horizon
-
-Re-solving the whole horizon from scratch on every run, starting from the current SoC,
-rather than incrementally updating the previous plan. The reason two runs minutes apart
-can produce visibly different schedules.
-
-### Shadow price (λ)
-
-The marginal value of 1 kWh stored right now, derived from the DP value function
-(`λ = −dV[0]/dSoC`). Hybrid mode uses it as a charge/discharge threshold, and it is
-exposed as the **Shadow Price of Storage** sensor for use in your own automations.
-
-### SoC (state of charge)
-
-How full the battery is, in % or kWh. Discretized to 10 Wh resolution internally.
-
-### Terminal condition
-
-The value assigned to stored energy at the end of the horizon,
-`V[T][s] = −(soc_kwh × feed_in_price_T)`. Without it the optimizer would dump the whole
-battery in the final step, since energy beyond the horizon would appear worthless.
-
-### Zero-grid control
-
-Real-time control (~5 s) that drives grid exchange toward zero by charging or discharging
-the battery to match the live meter reading. Independent of the DP schedule, and the
-mechanism behind the `zero_grid` mode.
+**Zero-grid control**
+:   Real-time control that keeps the grid exchange near zero.

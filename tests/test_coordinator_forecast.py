@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-
 from custom_components.battery_controller.const import (
     CONF_BATTERY_ENERGY_CHARGED_SENSOR,
     CONF_PV_MEASURED_PRODUCTION_SENSOR,
@@ -349,6 +348,36 @@ async def test_async_update_data_time_shifted_forecast(hass):
     # Forecast was shifted by 2 hours, so 48-2=46 hours remain (at 15-min steps)
     assert "pv_forecast_kw" in result
     assert len(result["pv_forecast_kw"]) == 46 * 4
+
+
+@pytest.mark.asyncio
+async def test_weather_outage_does_not_shorten_the_consumption_forecast(hass):
+    """Two days without weather used to leave no consumption forecast at all."""
+    now = datetime(2024, 6, 15, 10, 0, 0, tzinfo=timezone.utc)
+    weather_coord = MagicMock()
+    weather_coord.data = {
+        "radiation_forecast": [100.0] * 48,
+        "forecast_start_utc": now - timedelta(hours=48),
+    }
+    with (
+        patch(
+            "custom_components.battery_controller.coordinator_forecast.ConsumptionForecastModel",
+            return_value=_make_mock_consumption(),
+        ),
+        patch(
+            "custom_components.battery_controller.coordinator_forecast.dt_util.utcnow",
+            return_value=now,
+        ),
+    ):
+        coord = ForecastCoordinator(hass, weather_coord, _minimal_config())
+        coord.net_load_model = MagicMock()
+        coord.net_load_model.forecast = MagicMock(
+            side_effect=lambda radiation: (None, [0.4] * len(radiation), None)
+        )
+        result = await coord._async_update_data()
+
+    assert result["consumption_forecast_kw"] == [0.4] * 192
+    assert result["net_load_forecast_kw"] == [0.4] * 192
 
 
 @pytest.mark.asyncio
@@ -1341,7 +1370,7 @@ async def test_pv_calibration_learns_an_energy_weighted_gain(hass):
     meter = 100.0
 
     # Enough quarter-hours to clear the floor, each delivering 80 % of forecast.
-    for i in range(PV_CALIBRATION_MIN_SAMPLES + 10):
+    for _ in range(PV_CALIBRATION_MIN_SAMPLES + 10):
         forecast_kw = 2.0  # 50 % of the 4 kWp rating: inside the sampling band
         coord._pv_cal_snapshot = {
             "taken_at": now,
@@ -1754,7 +1783,7 @@ async def test_pv_band_calibration_learns_per_band(hass):
     meter = 100.0
 
     # Feed samples with elevation_deg in band 1 (10–20°), delivering 70% of forecast.
-    for i in range(10):
+    for _ in range(10):
         forecast_kw = 2.0
         coord._pv_cal_snapshot = {
             "taken_at": now,

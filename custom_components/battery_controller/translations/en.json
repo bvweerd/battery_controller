@@ -49,12 +49,26 @@
               "zero_grid_response_time_s": "Expected delay from setpoint change to battery response. Limits how frequently setpoints are updated to avoid oscillation.",
               "max_grid_power_kw": "The optimizer keeps planned charging within this limit, and treats export beyond it as curtailed (no feed-in revenue). Set to 0 for no limit."
             }
+          },
+          "storage_tax": {
+            "name": "Storage tax credit (Netherlands, from 2027)",
+            "description": "From 1 January 2027 a supplier may leave out the energy tax on grid energy that was only stored in your battery and fed back. Your supplier decides: ask whether it takes part and whether your battery qualifies, because control by a third party can rule that out. Leave the credit at 0 if you are not sure.",
+            "data": {
+              "storage_tax_credit": "Credit per kWh (EUR/kWh, 0 = off)",
+              "storage_tax_start": "Start date"
+            },
+            "data_description": {
+              "storage_tax_credit": "What your supplier pays or leaves out per kWh of grid energy fed back from the battery. The energy tax for 2027 is about 0.088 excluding VAT, or 0.106 including VAT. It is never added to the feed-in price, and solar energy does not get it. Needs a grid import power sensor and a power sensor for every battery.",
+              "storage_tax_start": "First day your supplier applies the credit. Dates before 1 January 2027 count as 1 January 2027."
+            }
           }
         }
       }
     },
     "error": {
       "missing_required": "Please configure the electricity price sensor.",
+      "price_unit_wrong": "{sensor} has the unit {unit}, so it is not an electricity price. Choose a sensor with a price per kWh or MWh.",
+      "price_unit_unknown": "{sensor} has the unit {unit}. The integration expects a price per kWh or MWh and does not recognise this one. If it is an electricity price per kWh, submit again to use it.",
       "cannot_connect": "Cannot connect to open-meteo.com. Check your internet connection and try again."
     },
     "abort": {
@@ -62,6 +76,9 @@
     }
   },
   "exceptions": {
+    "unknown_entry_id": {
+      "message": "No Battery Controller entry has the ID {entry_id}."
+    },
     "api_error": {
       "message": "Open-meteo API returned status {status}."
     },
@@ -105,6 +122,10 @@
     "weather_data_stale": {
       "title": "Weather data is stale (open-meteo)",
       "description": "The weather data is {age_hours} hours old and is no longer being refreshed. The PV forecast quality degrades as the data ages. Check your internet connection or open-meteo service status; reload the integration if the problem persists."
+    },
+    "storage_tax_not_measurable": {
+      "title": "Storage tax credit is off: power sensors missing",
+      "description": "A storage tax credit is set, but the origin of the energy in the battery cannot be followed. Plans are made without the credit. Add a grid import power sensor in the options and a power sensor to every battery, or set the credit to 0."
     }
   },
   "options": {
@@ -157,12 +178,26 @@
               "zero_grid_response_time_s": "Expected delay from setpoint change to battery response. Limits how frequently setpoints are updated to avoid oscillation.",
               "max_grid_power_kw": "The optimizer keeps planned charging within this limit, and treats export beyond it as curtailed (no feed-in revenue). Set to 0 for no limit."
             }
+          },
+          "storage_tax": {
+            "name": "Storage tax credit (Netherlands, from 2027)",
+            "description": "From 1 January 2027 a supplier may leave out the energy tax on grid energy that was only stored in your battery and fed back. Your supplier decides: ask whether it takes part and whether your battery qualifies, because control by a third party can rule that out. Leave the credit at 0 if you are not sure.",
+            "data": {
+              "storage_tax_credit": "Credit per kWh (EUR/kWh, 0 = off)",
+              "storage_tax_start": "Start date"
+            },
+            "data_description": {
+              "storage_tax_credit": "What your supplier pays or leaves out per kWh of grid energy fed back from the battery. The energy tax for 2027 is about 0.088 excluding VAT, or 0.106 including VAT. It is never added to the feed-in price, and solar energy does not get it. Needs a grid import power sensor and a power sensor for every battery.",
+              "storage_tax_start": "First day your supplier applies the credit. Dates before 1 January 2027 count as 1 January 2027."
+            }
           }
         }
       }
     },
     "error": {
-      "missing_required": "Please configure the electricity price sensor."
+      "missing_required": "Please configure the electricity price sensor.",
+      "price_unit_wrong": "{sensor} has the unit {unit}, so it is not an electricity price. Choose a sensor with a price per kWh or MWh.",
+      "price_unit_unknown": "{sensor} has the unit {unit}. The integration expects a price per kWh or MWh and does not recognise this one. If it is an electricity price per kWh, submit again to use it."
     }
   },
   "config_subentries": {
@@ -350,6 +385,9 @@
       },
       "shadow_price": {
         "name": "Shadow Price of Storage"
+      },
+      "effective_price": {
+        "name": "Effective Electricity Price"
       },
       "current_grid_power": {
         "name": "Current Grid Power"

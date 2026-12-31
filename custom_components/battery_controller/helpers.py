@@ -8,6 +8,7 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
+from homeassistant.components.sensor.const import DEVICE_CLASS_UNITS
 from homeassistant.core import State
 from homeassistant.util import dt as dt_util
 
@@ -18,8 +19,17 @@ UNAVAILABLE_STATES = ("unknown", "unavailable")
 
 
 def state_has_value(state: State | None) -> bool:
-    """Return whether a state object exists and carries a real reading."""
-    return state is not None and state.state not in UNAVAILABLE_STATES
+    """Return whether a state object exists and carries a real reading.
+
+    "nan" and "inf" parse as floats but are not readings: one of them in a sum
+    turns the whole sum, and every setpoint derived from it, into NaN.
+    """
+    if state is None or state.state in UNAVAILABLE_STATES:
+        return False
+    try:
+        return math.isfinite(float(state.state))
+    except (TypeError, ValueError):
+        return True  # not numeric; the caller decides what that means
 
 
 def usable_state(hass: Any, entity_id: str | None) -> State | None:
@@ -64,6 +74,47 @@ def _normalize_price_value(value: Any) -> float | None:
     if not math.isfinite(result):
         return None
     return result
+
+
+def _prices_by_position(
+    entries: Sequence[Any], now: datetime, interval_minutes: int, state: State
+) -> tuple[list[float], list[datetime]]:
+    """Read a price list without timestamps, starting at the current period.
+
+    The position in such a list is the only thing that says when a price
+    applies, so an unpublished (None) entry is dropped together with its period
+    instead of moving every later price one period earlier. The current period
+    cannot be dropped, the plan starts there; the sensor's state fills it.
+    """
+    if entries and _normalize_price_value(entries[0]) is None:
+        entries = [_normalize_price_value(state.state), *entries[1:]]
+    kept = [
+        (price, start)
+        for entry, start in zip(
+            entries,
+            synthesize_timestamps(now, interval_minutes, len(entries)),
+            strict=True,
+        )
+        if (price := _normalize_price_value(entry)) is not None
+    ]
+    return [price for price, _ in kept], [start for _, start in kept]
+
+
+def hold_missing_periods(
+    prices: list[float], start_times: list[datetime], interval_minutes: int
+) -> list[float]:
+    """Return one price per period, repeating the last one where a period is missing.
+
+    ``resample_to_steps`` knows only where a series starts, so a period left out
+    of it would move every later price forward in time.
+    """
+    held: list[float] = []
+    for price, start in zip(prices, start_times, strict=True):
+        elapsed = start - start_times[0]
+        period = round(elapsed.total_seconds() / (interval_minutes * 60))
+        held.extend([held[-1]] * (period - len(held)) if held else [])
+        held.append(price)
+    return held
 
 
 def _detect_interval_from_entries(entries: Any) -> int:
@@ -123,6 +174,36 @@ def _skip_index_since_local_midnight(now_local: datetime, interval_minutes: int)
 # A per-kWh price never reaches 5 EUR and a per-MWh price practically always
 # passes it, so the magnitude settles the unit whenever the sensor does not.
 MWH_MAGNITUDE_THRESHOLD = 5.0
+
+
+# What a price can be per that is not electricity in kWh or MWh.
+_OTHER_PRICE_BASES = ("m³", "m3", "m^3", "ft³", "ft3", "ccf", "l", "gal", "gj", "mj")
+
+
+def price_unit_problem(state: State | None) -> str | None:
+    """Return why a sensor's unit does not fit an electricity price, or None.
+
+    ``price_unit_wrong``: the unit is a known one of something else, such as a gas
+    price per m³ or a power in W. ``price_unit_unknown``: it says nothing, and
+    the user has to know. A sensor without a unit is judged on its magnitude,
+    see :func:`price_unit_scale`.
+    """
+    unit = str((state and state.attributes.get("unit_of_measurement")) or "").strip()
+    if not unit:
+        return None
+    currency, _, base = unit.lower().replace(" per ", "/").partition("/")
+    base = base.strip()
+    if currency and base in ("kwh", "mwh"):
+        return None
+    known_units = {
+        str(known).lower()
+        for units in DEVICE_CLASS_UNITS.values()
+        for known in units
+        if known is not None
+    }
+    if base in _OTHER_PRICE_BASES or unit.lower() in known_units:
+        return "price_unit_wrong"
+    return "price_unit_unknown"
 
 
 def price_unit_scale(
@@ -446,17 +527,9 @@ def _extract_price_forecast_raw(
                 )
                 return interval_forecast, filled, detected_interval
         interval = _detect_interval_from_entries(forecast_attr)
-        forecast: list[float] = []
-        for entry in forecast_attr:
-            price = _normalize_price_value(entry)
-            if price is not None:
-                forecast.append(price)
+        forecast, starts = _prices_by_position(forecast_attr, now, interval, state)
         if forecast:
-            return (
-                forecast,
-                synthesize_timestamps(now, interval, len(forecast)),
-                interval,
-            )
+            return forecast, starts, interval
 
     # Priority 4: Generic forecast — same timestamp-aware skip
     generic_forecast = state.attributes.get("forecast")
@@ -472,38 +545,23 @@ def _extract_price_forecast_raw(
                 )
                 return interval_forecast, filled, detected_interval
         interval = _detect_interval_from_entries(generic_forecast)
-        forecast = []
-        for entry in generic_forecast:
-            price = _normalize_price_value(entry)
-            if price is not None:
-                forecast.append(price)
+        forecast, starts = _prices_by_position(generic_forecast, now, interval, state)
         if forecast:
-            return (
-                forecast,
-                synthesize_timestamps(now, interval, len(forecast)),
-                interval,
-            )
+            return forecast, starts, interval
 
     # Priority 5: raw_today/raw_tomorrow WITHOUT timestamps — index-based skip
     if _raw_ref and not _raw_first_has_ts:
         now_local = dt_util.now()
         raw_interval = _detect_interval_from_entries(_raw_ref)
         skip_index = _skip_index_since_local_midnight(now_local, raw_interval)
-        forecast = []
-        for entry in raw_today_list[skip_index:]:
-            price = _normalize_price_value(entry)
-            if price is not None:
-                forecast.append(price)
-        for entry in raw_tomorrow_list:
-            price = _normalize_price_value(entry)
-            if price is not None:
-                forecast.append(price)
+        forecast, starts = _prices_by_position(
+            [*raw_today_list[skip_index:], *raw_tomorrow_list],
+            now,
+            raw_interval,
+            state,
+        )
         if forecast:
-            return (
-                forecast,
-                synthesize_timestamps(now, raw_interval, len(forecast)),
-                raw_interval,
-            )
+            return forecast, starts, raw_interval
 
     # today/tomorrow — use interval-aware skip index
     now_local = dt_util.now()
@@ -518,18 +576,13 @@ def _extract_price_forecast_raw(
         combined.extend(today_attr[skip_index:])
     if isinstance(tomorrow_attr, list):
         combined.extend(tomorrow_attr)
-    forecast = []
-    for entry in combined:
-        price = _normalize_price_value(entry)
-        if price is not None:
-            forecast.append(price)
+    forecast, starts = _prices_by_position(combined, now, interval, state)
     if forecast:
-        return forecast, synthesize_timestamps(now, interval, len(forecast)), interval
+        return forecast, starts, interval
 
     # Last resort: current state value
-    try:
-        price = float(state.state)
-    except (TypeError, ValueError):
+    price = _normalize_price_value(state.state)
+    if price is None:
         return [], [], 60
     return [price], synthesize_timestamps(now, 60, 1), 60
 

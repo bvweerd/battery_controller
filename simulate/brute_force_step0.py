@@ -24,9 +24,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from simulate_diagnostics import (
     extract_inputs,
+    forward_pass,
     load_diagnostics,
     run_dp,
-    forward_pass,
 )
 
 # ---------------------------------------------------------------------------

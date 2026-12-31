@@ -12,8 +12,12 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import device_registry as dr
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    storage,
+)
 from homeassistant.helpers.device_registry import DeviceInfo
 
 # Home Assistant looks up async_migrate_entry on the integration package
@@ -24,22 +28,22 @@ from .const import (
     BATTERY_SUBENTRY_TYPE,
     CONF_CAPACITY_KWH,
     CONF_CHARGE_EFFICIENCY_CURVE,
+    CONF_CONTROL_MODE,
+    CONF_DEGRADATION_COST_PER_CYCLE,
     CONF_DISCHARGE_EFFICIENCY_CURVE,
     CONF_HIGH_SOC_CHARGE_THRESHOLD_PCT,
     CONF_HIGH_SOC_MAX_CHARGE_KW,
     CONF_LOW_SOC_DISCHARGE_THRESHOLD_PCT,
     CONF_LOW_SOC_MAX_DISCHARGE_KW,
-    CONF_MAX_SOC_PERCENT,
-    CONF_MIN_SOC_PERCENT,
-    CONF_PV_DC_EFFICIENCY,
-    CONF_CONTROL_MODE,
-    CONF_DEGRADATION_COST_PER_CYCLE,
     CONF_MANUAL_POWER_SETPOINT_W,
     CONF_MAX_CHARGE_POWER_KW,
     CONF_MAX_DISCHARGE_POWER_KW,
+    CONF_MAX_SOC_PERCENT,
     CONF_MIN_PRICE_SPREAD,
+    CONF_MIN_SOC_PERCENT,
     CONF_NAME,
     CONF_PV_DC_COUPLED,
+    CONF_PV_DC_EFFICIENCY,
     CONF_PV_DC_PEAK_POWER_KWP,
     CONF_ZERO_GRID_DEADBAND_W,
     DEFAULT_MAX_CHARGE_POWER_KW,
@@ -63,6 +67,10 @@ else:
     import voluptuous as vol
 
 _LOGGER = logging.getLogger(__name__)
+
+# A TypedDict before Home Assistant 2026.12, a dataclass from then on. Type
+# checkers accept expanding a plain dict only for the latter.
+_new_device_info = cast("Callable[..., DeviceInfo]", DeviceInfo)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -157,27 +165,31 @@ def _subentry_snapshot(
     }
 
 
+def _requested_entries(hass: HomeAssistant, call: ServiceCall) -> list[ConfigEntry]:
+    """Return the entries an action applies to: the one named, or all of them.
+
+    Raises:
+        ServiceValidationError: The entry_id names no Battery Controller entry.
+    """
+    entries = hass.config_entries.async_entries(DOMAIN)
+    requested_entry_id = call.data.get(SERVICE_ENTRY_ID)
+    if requested_entry_id is None:
+        return entries
+    matched = [entry for entry in entries if entry.entry_id == requested_entry_id]
+    if not matched:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="unknown_entry_id",
+            translation_placeholders={"entry_id": requested_entry_id},
+        )
+    return matched
+
+
 async def _async_handle_reset_efficiency_calibration(
     hass: HomeAssistant, call: ServiceCall, direction: str
 ) -> None:
     """Reset charge- or discharge-efficiency calibration for one or more entries."""
-    requested_entry_id = call.data.get(SERVICE_ENTRY_ID)
-    entries = hass.config_entries.async_entries(DOMAIN)
-
-    matched = [
-        entry
-        for entry in entries
-        if requested_entry_id is None or entry.entry_id == requested_entry_id
-    ]
-    if not matched:
-        _LOGGER.warning(
-            "%s efficiency reset requested for unknown entry_id=%s",
-            direction.capitalize(),
-            requested_entry_id,
-        )
-        return
-
-    for entry in matched:
+    for entry in _requested_entries(hass, call):
         runtime_data = getattr(entry, "runtime_data", None)
         if runtime_data is None:
             _LOGGER.warning(
@@ -197,12 +209,13 @@ async def _async_handle_reset_pv_calibration(
     hass: HomeAssistant, call: ServiceCall
 ) -> None:
     """Reset every per-array PV forecast correction for one or more entries."""
-    requested_entry_id = call.data.get(SERVICE_ENTRY_ID)
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if requested_entry_id is not None and entry.entry_id != requested_entry_id:
-            continue
+    for entry in _requested_entries(hass, call):
         runtime_data = getattr(entry, "runtime_data", None)
         if runtime_data is None:
+            _LOGGER.warning(
+                "Skipping PV calibration reset for entry %s: runtime_data missing",
+                entry.entry_id,
+            )
             continue
         await runtime_data.forecast_coordinator.async_reset_pv_calibration()
 
@@ -253,7 +266,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
 
 
 def _link_to_hub(
-    info: DeviceInfo, hub: tuple[str, str], hub_device_id: str | None = None
+    info: dict[str, Any], hub: tuple[str, str], hub_device_id: str | None = None
 ) -> DeviceInfo:
     """Point a child device (battery, PV array) at the hub device it belongs to.
 
@@ -261,15 +274,12 @@ def _link_to_hub(
     with ``via_device_id`` (its device-registry id); the old key stops working
     in HA 2027.8. Where ``via_device_id`` exists and the hub is registered
     (``hub_device_id``) that is used; on older releases, which this
-    integration still supports, the identifier tuple is written. Both go
-    through a plain-dict view so the code types clean against either version.
+    integration still supports, the identifier tuple is written. Takes a plain
+    dict because ``DeviceInfo`` is a dataclass from Home Assistant 2026.12 on.
     """
-    view = cast(dict[str, Any], info)
     if hub_device_id is not None and "via_device_id" in DeviceInfo.__annotations__:
-        view["via_device_id"] = hub_device_id
-    else:
-        view["via_device"] = hub
-    return info
+        return _new_device_info(**info, via_device_id=hub_device_id)
+    return _new_device_info(**info, via_device=hub)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -345,22 +355,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await optimization_coordinator.async_setup()
     await optimization_coordinator.async_refresh()
 
-    device = DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name="Battery Controller",
-        manufacturer="Custom",
-        model="Battery Optimization Controller",
-        sw_version=_MANIFEST.get("version", "unknown"),
-    )
+    hub_info: dict[str, Any] = {
+        "identifiers": {(DOMAIN, entry.entry_id)},
+        "name": "Battery Controller",
+        "manufacturer": "Custom",
+        "model": "Battery Optimization Controller",
+        "sw_version": _MANIFEST.get("version", "unknown"),
+    }
+    device = _new_device_info(**hub_info)
     # Register the hub first: children link to it by registry id where the
     # running Home Assistant supports that (see _link_to_hub).
     hub_device_id: str | None = None
     if "via_device_id" in DeviceInfo.__annotations__:
         hub_device_id = (
             dr.async_get(hass)
-            .async_get_or_create(
-                config_entry_id=entry.entry_id, **cast(dict[str, Any], device)
-            )
+            .async_get_or_create(config_entry_id=entry.entry_id, **hub_info)
             .id
         )
 
@@ -375,12 +384,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         capacity_kwh = subentry_data.get(CONF_CAPACITY_KWH, "?")
         battery_devices[subentry_id] = _link_to_hub(
-            DeviceInfo(
-                identifiers={(DOMAIN, subentry_id)},
-                name=title,
-                manufacturer="Custom",
-                model=f"{capacity_kwh} kWh Battery",
-            ),
+            {
+                "identifiers": {(DOMAIN, subentry_id)},
+                "name": title,
+                "manufacturer": "Custom",
+                "model": f"{capacity_kwh} kWh Battery",
+            },
             (DOMAIN, entry.entry_id),
             hub_device_id,
         )
@@ -390,12 +399,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if s.subentry_type == PV_SUBENTRY_TYPE:
             kwp = s.data.get("peak_power_kwp", "?")
             pv_devices[s.subentry_id] = _link_to_hub(
-                DeviceInfo(
-                    identifiers={(DOMAIN, s.subentry_id)},
-                    name=s.title,
-                    manufacturer="Custom",
-                    model=f"{kwp} kWp PV Array",
-                ),
+                {
+                    "identifiers": {(DOMAIN, s.subentry_id)},
+                    "name": s.title,
+                    "manufacturer": "Custom",
+                    "model": f"{kwp} kWp PV Array",
+                },
                 (DOMAIN, entry.entry_id),
                 hub_device_id,
             )
@@ -480,6 +489,18 @@ async def async_remove_config_entry_device(
         if device_id in config_entry.subentries:
             return False  # Subentry device still active
     return True  # Stale device, allow removal
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete what a removed entry has learned; nothing can read it any more."""
+    names = ["pv_cal", "storage_tax", "charge_eff", "discharge_eff"]
+    for subentry_id, subentry in entry.subentries.items():
+        if subentry.subentry_type == BATTERY_SUBENTRY_TYPE:
+            names += [f"{subentry_id}_charge_eff", f"{subentry_id}_discharge_eff"]
+    for name in names:
+        await storage.Store[dict[str, Any]](
+            hass, 1, f"{DOMAIN}_{entry.entry_id}_{name}"
+        ).async_remove()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

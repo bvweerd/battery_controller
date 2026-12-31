@@ -6,8 +6,8 @@ import logging
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
 from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -74,6 +74,11 @@ class BatteryControlModeSelect(
         self._entry = entry
         self._attr_device_info = device
         self._attr_unique_id = f"{entry.entry_id}_control_mode"
+
+    @property
+    def available(self) -> bool:
+        """Always usable: a failing optimizer is when one wants to switch mode."""
+        return True
 
     @property
     def current_option(self) -> str:

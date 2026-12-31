@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.helpers.entity import DeviceInfo
 
 from custom_components.battery_controller.const import (
     CONTROL_MODES,
@@ -12,10 +14,10 @@ from custom_components.battery_controller.const import (
     MODE_HYBRID,
     MODE_ZERO_GRID,
 )
-from custom_components.battery_controller.select import BatteryControlModeSelect
-from custom_components.battery_controller.select import async_setup_entry
-from homeassistant.helpers.entity import DeviceInfo
-import logging
+from custom_components.battery_controller.select import (
+    BatteryControlModeSelect,
+    async_setup_entry,
+)
 
 
 def _make_hass():

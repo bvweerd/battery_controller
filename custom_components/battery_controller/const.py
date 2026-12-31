@@ -160,6 +160,10 @@ ENTITY_MANAGED_OPTIONS = (
 # Configuration keys - Fixed prices (fallback)
 CONF_FIXED_FEED_IN_PRICE = "fixed_feed_in_price"
 
+# Configuration keys - Storage tax credit (see storage_tax.py)
+CONF_STORAGE_TAX_CREDIT = "storage_tax_credit"
+CONF_STORAGE_TAX_START = "storage_tax_start"
+
 # Default values - Battery specifications
 DEFAULT_CAPACITY_KWH = 10.0
 DEFAULT_MAX_CHARGE_POWER_KW = 5.0
@@ -250,6 +254,15 @@ ZERO_GRID_LOOP_GAIN = 0.5
 # Default values - Fixed prices
 DEFAULT_FIXED_FEED_IN_PRICE = 0.04  # EUR/kWh (post-salderingsregeling NL, 2025+)
 
+# Default values - Storage tax credit
+DEFAULT_STORAGE_TAX_CREDIT = 0.0  # EUR/kWh, 0 = off
+# How often the grid and battery power are read for the origin of the content.
+STORAGE_TAX_SAMPLE_INTERVAL_S = 30.0
+# A longer gap between two samples is not filled in.
+STORAGE_TAX_MAX_GAP_S = 120.0
+# Older than this, the battery may have been emptied and refilled unseen.
+STORAGE_TAX_STORED_MAX_AGE_S = 3600.0
+
 # Default values - Control mode
 DEFAULT_CONTROL_MODE = "hybrid"
 
@@ -330,6 +343,20 @@ STALE_SENSOR_MIN_LIMIT_S = 60.0
 # count as proof that the sensors behind it are alive, in W. Small enough to
 # catch any real household change, large enough to ignore float noise.
 GRID_READING_ALIVE_W = 5.0
+# How long the first step of a plan may outlive its price period. The run that
+# replaces it is triggered at the period boundary, so past this the optimizer is
+# failing and the battery is stood down instead of kept on an expired plan.
+PLAN_EXPIRY_GRACE_S = 300.0
+# How long a battery is still controlled on its last known SoC after the sensor
+# went away. At a 1C rate a pack moves 25 % in this time.
+SOC_MAX_AGE_S = 900.0
+# Interval of the watchdog that enforces both, and the pause between the
+# optimizer runs it requests itself.
+WATCHDOG_INTERVAL_S = 60.0
+WATCHDOG_RETRY_S = 300.0
+# How long the price sensor may be missing before it becomes a repair issue.
+# After a restart many price sensors load later than this integration.
+PRICE_SENSOR_GRACE_S = 300.0
 WEATHER_STALE_AFTER_MINUTES = 120.0  # minutes — weather data older than this is treated as stale (4 missed updates)
 # Plausibility ceiling for a learned hourly consumption sample, in kW.
 # An hourly statistics "change" equals the average power over that hour, so a

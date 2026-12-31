@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
-
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.battery_controller.coordinator_weather import (
     WeatherDataCoordinator,
 )
-from datetime import timedelta
-import aiohttp
 
 
 def _make_weather_response(
