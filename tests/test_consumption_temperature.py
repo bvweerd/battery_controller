@@ -255,8 +255,10 @@ async def test_a_sensor_that_reads_warmer_gives_the_same_forecast():
 def test_offset_is_kept_when_too_few_hours_overlap():
     model = _model(outdoor_temperature_sensor="sensor.outside")
     model._temperature_offset = 1.5
-    model._measured_temperatures = {NOW: 9.0}
-    model.update_temperature_offset({NOW: 2.0})
+    # Half a day, such as the night alone, says nothing about the daily mean.
+    half_day = _hours(NOW - timedelta(hours=12), NOW)
+    model._measured_temperatures = dict.fromkeys(half_day, 9.0)
+    model.update_temperature_offset(dict.fromkeys(half_day, 2.0))
     assert model._temperature_offset == 1.5
 
 
@@ -264,4 +266,4 @@ async def test_warning_names_the_jumping_counter(caplog):
     await _pattern_with_counters(
         {"sensor.import": [0.8, 0.8], "sensor.export": [0.0, 7000.0]}
     )
-    assert "jump in a counter (sensor.export)" in caplog.text
+    assert "or a jump in sensor.export" in caplog.text

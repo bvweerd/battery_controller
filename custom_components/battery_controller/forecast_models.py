@@ -55,8 +55,9 @@ _TEMPERATURE_WINDOW_HOURS = 24
 _TEMPERATURE_MIN_HOURS = 18
 # Days needed per hour of the day before a temperature fit is used.
 _TEMPERATURE_MIN_SAMPLES = 7
-# Hours both sources must share before their difference is used.
-_TEMPERATURE_OFFSET_MIN_HOURS = 12
+# Hours both sources must share before their difference is used. Nearly a whole
+# day: a sensor in the sun is off by day only, so half a day gives a wrong mean.
+_TEMPERATURE_OFFSET_MIN_HOURS = 20
 # Shrinks the slope towards zero while the days seen were all about as cold.
 _TEMPERATURE_RIDGE = 20.0
 # Do not extrapolate far beyond the coldest day that was learned from.
@@ -574,15 +575,16 @@ class ConsumptionForecastModel:
             if dropped_outliers:
                 _LOGGER.warning(
                     "Ignored %d implausible hourly sample(s) while learning the "
-                    "consumption pattern: a household load beyond %.0f kW, or a "
-                    "jump in a counter (%s). This points at a meter "
+                    "consumption pattern: a household load beyond %.0f kW%s. This points at a meter "
                     "artefact in one of the configured energy sensors (a "
                     "total_increasing sensor that jumped or was replaced). Check "
                     "the statistics of your consumption/production/PV sensors "
                     "around the affected hours in Developer Tools -> Statistics.",
                     dropped_outliers,
                     MAX_PLAUSIBLE_CONSUMPTION_KW,
-                    ", ".join(sorted(jumping_sensors)) or "none found",
+                    f" or a jump in {', '.join(sorted(jumping_sensors))}"
+                    if jumping_sensors
+                    else "",
                 )
 
             # Rebuilt rather than updated in place, so a bucket whose samples
