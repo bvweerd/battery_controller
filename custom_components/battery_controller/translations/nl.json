@@ -386,6 +386,9 @@
       "shadow_price": {
         "name": "Schaduwprijs van opslag"
       },
+      "effective_price": {
+        "name": "Effectieve stroomprijs"
+      },
       "current_grid_power": {
         "name": "Huidig netvermogen"
       },
