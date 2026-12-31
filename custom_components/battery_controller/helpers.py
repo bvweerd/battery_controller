@@ -232,6 +232,15 @@ def price_unit_scale(
     return 1.0
 
 
+def _hours_key_to_utc(key: Any) -> datetime | None:
+    """Return the period start of an OMIE dict key; without a zone it is UTC."""
+    if isinstance(key, str):
+        key = dt_util.parse_datetime(key)
+    if not isinstance(key, datetime):
+        return None
+    return dt_util.as_utc(key if key.tzinfo else key.replace(tzinfo=dt_util.UTC))
+
+
 def _extract_hours_dict_forecast(
     state: State, now: datetime
 ) -> tuple[list[float], list[datetime], int] | None:
@@ -260,18 +269,8 @@ def _extract_hours_dict_forecast(
             price = _normalize_price_value(raw_price)
             if price is None:
                 continue
-            if isinstance(raw_ts, datetime):
-                ts = raw_ts
-            elif isinstance(raw_ts, str):
-                parsed = dt_util.parse_datetime(raw_ts)
-                if parsed is None:
-                    continue
-                ts = parsed
-            else:
-                continue
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=dt_util.UTC)
-            entries[dt_util.as_utc(ts)] = price
+            if (ts := _hours_key_to_utc(raw_ts)) is not None:
+                entries[ts] = price
 
     if not found_attr or not entries:
         return None
@@ -371,6 +370,62 @@ def extract_price_forecast_with_timestamps(
     if scale != 1.0:
         prices = [price * scale for price in prices]
     return _drop_elapsed_periods(prices, start_times, interval)
+
+
+def _entry_start(entry: Any) -> datetime | None:
+    """Return the UTC start of a price entry, or None when it carries none."""
+    if not isinstance(entry, dict):
+        return None
+    stamp = entry.get("start") or entry.get("from") or entry.get("time")
+    if isinstance(stamp, str):
+        stamp = dt_util.parse_datetime(stamp)
+    return dt_util.as_utc(stamp) if isinstance(stamp, datetime) else None
+
+
+def started_prices_today(state: State) -> dict[datetime, float]:
+    """Return today's prices in EUR/kWh of the periods that have started.
+
+    For looking back only; keyed by UTC start. Empty when the sensor does not
+    publish the hours that have passed.
+    """
+    first = dt_util.as_utc(dt_util.start_of_local_day())
+    now = dt_util.utcnow()
+    for attribute in (
+        "net_prices_today",
+        "raw_today",
+        "today_hours",
+        "forecast_prices",
+        "forecast",
+        "today",
+    ):
+        entries = state.attributes.get(attribute)
+        if attribute == "today_hours" and isinstance(entries, dict):
+            entries = [
+                {"start": _hours_key_to_utc(key), "value": price}
+                for key, price in entries.items()
+                if _hours_key_to_utc(key) is not None
+            ]
+        if not isinstance(entries, (list, tuple)) or not entries:
+            continue
+        if attribute.startswith("forecast") and not _first_entry_has_timestamp(entries):
+            continue  # starts at the current period, so holds nothing passed
+        interval = _detect_interval_from_entries(entries)
+        prices: dict[datetime, float] = {}
+        samples: list[float] = []
+        for index, entry in enumerate(entries):
+            if (price := _normalize_price_value(entry)) is None:
+                continue
+            samples.append(price)
+            # Without timestamps the position since midnight is the time.
+            start = _entry_start(entry) or first + timedelta(minutes=index * interval)
+            if first <= start <= now:
+                prices[start] = price
+        if prices:
+            # Judged on the whole list, like the plan: a few low prices do not
+            # tell the unit.
+            scale = price_unit_scale(state, samples)
+            return {start: price * scale for start, price in prices.items()}
+    return {}
 
 
 def _drop_elapsed_periods(

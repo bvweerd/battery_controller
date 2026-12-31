@@ -7,7 +7,7 @@ per-array device logic, and the platform setup all live here.
 from __future__ import annotations
 
 from datetime import timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
@@ -881,7 +881,7 @@ class TestEffectivePriceSensor:
         ).extra_state_attributes
         today = [p["value"] for p in attrs["raw_today"]]
         tomorrow = [p["value"] for p in attrs["raw_tomorrow"]]
-        # Position is time: passed and unplanned periods keep their place
+        # Position is time: unknown and unplanned periods keep their place
         assert today[-2:] == [0.1, 0.2]
         assert set(today[:-2]) == {None}
         assert tomorrow[:2] == [0.3, 0.4]
@@ -917,6 +917,86 @@ class TestEffectivePriceSensor:
             dt_util.set_default_time_zone(zone)
         assert len(attrs["raw_today"]) == today
         assert len(attrs["raw_tomorrow"]) == tomorrow
+
+    def _planned(self, first, prices, **extra):
+        return {
+            "price_period_starts": [
+                first + timedelta(minutes=15 * i) for i in range(len(prices))
+            ],
+            "effective_price_forecast": prices,
+            "price_interval": 15,
+            **extra,
+        }
+
+    def _values(self, sensor):
+        midnight = dt_util.as_utc(dt_util.start_of_local_day())
+        return {
+            round(
+                (dt_util.parse_datetime(p["start"]) - midnight).total_seconds() / 900
+            ): p["value"]
+            for p in sensor.extra_state_attributes["raw_today"]
+        }
+
+    def _update(self, sensor, data):
+        sensor.coordinator.data = data
+        with patch.object(sensor, "async_write_ha_state"):
+            sensor._handle_coordinator_update()
+
+    def test_passed_periods_keep_their_price(self, freezer):
+        midnight = dt_util.start_of_local_day() + timedelta(days=1)
+        utc = dt_util.as_utc(midnight)
+        freezer.move_to(utc + timedelta(minutes=5))
+        sensor = self._sensor(self._planned(utc, [0.1, 0.2, 0.3]))
+        # A new plan for the same period replaces its price
+        self._update(sensor, self._planned(utc, [0.15, 0.2, 0.3]))
+        # The next plan starts two periods later
+        freezer.move_to(utc + timedelta(minutes=35))
+        self._update(
+            sensor,
+            self._planned(
+                utc + timedelta(minutes=30),
+                [0.33, 0.4],
+                started_prices_today={utc: 0.9, utc + timedelta(minutes=15): 0.25},
+            ),
+        )
+        values = self._values(sensor)
+        # Kept, bought (no plan was seen in that period), planned
+        assert [values[i] for i in range(4)] == [0.15, 0.25, 0.33, 0.4]
+        # Yesterday is forgotten
+        freezer.move_to(utc + timedelta(days=1, minutes=5))
+        self._update(sensor, self._planned(utc + timedelta(days=1), [0.5]))
+        assert list(sensor._started.values()) == [0.5]
+
+    def test_estimates_are_not_kept(self, freezer):
+        """During an outage of the price sensor the plan rests on a model."""
+        utc = dt_util.as_utc(dt_util.start_of_local_day() + timedelta(days=1))
+        freezer.move_to(utc + timedelta(minutes=5))
+        sensor = self._sensor(
+            self._planned(utc, [0.9], price_forecast_source="historical_model")
+        )
+        freezer.move_to(utc + timedelta(minutes=20))
+        self._update(
+            sensor,
+            self._planned(
+                utc + timedelta(minutes=15), [0.3], started_prices_today={utc: 0.2}
+            ),
+        )
+        assert self._values(sensor)[0] == 0.2
+
+    async def test_passed_prices_survive_a_restart(self, freezer):
+        utc = dt_util.as_utc(dt_util.start_of_local_day() + timedelta(days=1))
+        freezer.move_to(utc + timedelta(minutes=5))
+        before = self._sensor(self._planned(utc, [0.1, 0.2]))
+        stored = before.extra_restore_state_data
+
+        freezer.move_to(utc + timedelta(minutes=20))
+        after = self._sensor(self._planned(utc + timedelta(minutes=15), [0.22]))
+        with patch.object(
+            after, "async_get_last_extra_data", AsyncMock(return_value=stored)
+        ):
+            await after.async_added_to_hass()
+        values = self._values(after)
+        assert [values[0], values[1]] == [0.1, 0.22]
 
 
 # ---------------------------------------------------------------------------
