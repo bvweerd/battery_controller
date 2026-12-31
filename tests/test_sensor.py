@@ -967,19 +967,6 @@ class TestEffectivePriceSensor:
         self._update(sensor, self._planned(utc + timedelta(days=1), [0.5]))
         assert list(sensor._started.values()) == [0.5]
 
-    def test_an_hourly_buy_price_covers_its_quarters(self, freezer):
-        utc = dt_util.as_utc(dt_util.start_of_local_day() + timedelta(days=1))
-        freezer.move_to(utc + timedelta(minutes=95))
-        sensor = self._sensor(
-            self._planned(
-                utc + timedelta(minutes=90),
-                [0.3],
-                started_prices_today={utc: 0.1, utc + timedelta(hours=1): 0.2},
-            )
-        )
-        values = self._values(sensor)
-        assert [values[i] for i in range(7)] == [0.1] * 4 + [0.2] * 2 + [0.3]
-
     async def test_passed_prices_survive_a_restart(self, freezer):
         utc = dt_util.as_utc(dt_util.start_of_local_day() + timedelta(days=1))
         freezer.move_to(utc + timedelta(minutes=5))

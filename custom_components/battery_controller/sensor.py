@@ -710,16 +710,6 @@ class EffectivePriceSensor(BatteryControllerSensor, RestoreEntity):
         midnight = dt_util.as_utc(dt_util.start_of_local_day())
         self._started = {s: p for s, p in self._started.items() if s >= midnight}
 
-    def _price_of_started(
-        self, start: datetime, length: timedelta, buy: dict[datetime, float]
-    ) -> float | None:
-        """The kept price of a period, or else what buying cost then."""
-        if start in self._started:
-            return self._started[start]
-        # The price list can be coarser than the plan, never by more than an hour
-        covering = [s for s in buy if s <= start < s + max(length, timedelta(hours=1))]
-        return buy[max(covering)] if covering else None
-
     def _periods(self) -> list[tuple[datetime, datetime, float]]:
         """Start, end and price of every planned period that is not over yet.
 
@@ -771,7 +761,8 @@ class EffectivePriceSensor(BatteryControllerSensor, RestoreEntity):
         while start < next_midnight:
             price = planned.get(start)
             if price is None and start < first_planned:
-                price = self._price_of_started(start, length, buy)
+                # What it was, or else what buying cost then
+                price = self._started.get(start, buy.get(start))
             entries.append(
                 {
                     "start": dt_util.as_local(start).isoformat(),

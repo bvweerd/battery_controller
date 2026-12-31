@@ -1799,3 +1799,33 @@ class TestStartedPricesToday:
 
     def test_no_day_list(self, freezer):
         assert self._run(freezer, {"forecast": [0.1, 0.2]}) == {}
+
+    def test_omie_hours(self, freezer):
+        def _attributes(midnight):
+            return {
+                "today_hours": {midnight + timedelta(hours=h): 10.0 for h in range(24)}
+            }
+
+        result = self._run(freezer, _attributes, unit="EUR/MWh")
+        assert result == pytest.approx({0: 0.01, 1: 0.01, 2: 0.01})
+
+    @pytest.mark.parametrize("attribute", ["forecast_prices", "forecast"])
+    def test_forecast_with_timestamps(self, freezer, attribute):
+        def _attributes(midnight):
+            return {
+                attribute: [
+                    {
+                        "start": (midnight + timedelta(hours=h)).isoformat(),
+                        "price": 0.1,
+                    }
+                    for h in range(30)
+                ]
+            }
+
+        assert self._run(freezer, _attributes) == {0: 0.1, 1: 0.1, 2: 0.1}
+
+    def test_unit_is_judged_on_the_whole_day(self, freezer):
+        """Low night prices in EUR/MWh are not EUR/kWh."""
+        prices = [0.0, -2.0, 3.0, *[90.0] * 21]
+        result = self._run(freezer, {"today": prices}, unit="")
+        assert result == pytest.approx({0: 0.0, 1: -0.002, 2: 0.003})
