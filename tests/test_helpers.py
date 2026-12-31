@@ -1803,7 +1803,10 @@ class TestStartedPricesToday:
     def test_omie_hours(self, freezer):
         def _attributes(midnight):
             return {
-                "today_hours": {midnight + timedelta(hours=h): 10.0 for h in range(24)}
+                "today_hours": {
+                    "junk": 99.0,
+                    **{midnight + timedelta(hours=h): 10.0 for h in range(24)},
+                }
             }
 
         result = self._run(freezer, _attributes, unit="EUR/MWh")

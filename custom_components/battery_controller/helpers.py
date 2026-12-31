@@ -403,6 +403,7 @@ def started_prices_today(state: State) -> dict[datetime, float]:
             entries = [
                 {"start": _hours_key_to_utc(key), "value": price}
                 for key, price in entries.items()
+                if _hours_key_to_utc(key) is not None
             ]
         if not isinstance(entries, (list, tuple)) or not entries:
             continue

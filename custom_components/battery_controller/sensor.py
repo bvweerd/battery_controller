@@ -694,12 +694,17 @@ class EffectivePriceSensor(BatteryControllerSensor, RestoreEntity):
         super()._handle_coordinator_update()
 
     def _remember_started(self) -> None:
-        """Keep the planned price of every period of today that has started."""
+        """Keep the planned price of every period of today that has started.
+
+        Not while the price sensor is away: those are estimates, possibly in
+        longer periods, and the real prices are known once it is back.
+        """
         data = self.coordinator.data or {}
         now = dt_util.utcnow()
         length = timedelta(minutes=data.get("price_interval") or 60)
+        live = data.get("price_forecast_source", "live") == "live"
         for start, price in zip(
-            data.get("price_period_starts", []),
+            data.get("price_period_starts", []) if live else [],
             data.get("effective_price_forecast", []),
         ):
             if start + length > now >= start:
