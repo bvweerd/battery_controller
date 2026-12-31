@@ -702,11 +702,16 @@ class EffectivePriceSensor(BatteryControllerSensor, RestoreEntity):
         data = self.coordinator.data or {}
         now = dt_util.utcnow()
         length = timedelta(minutes=data.get("price_interval") or 60)
-        live = data.get("price_forecast_source", "live") == "live"
+        # "live+historical_model": only the hours beyond the sensor are estimated
+        live = data.get("price_forecast_source", "live").startswith("live")
+        estimated_from = data.get("estimated_prices_from")
         for start, price in zip(
             data.get("price_period_starts", []) if live else [],
             data.get("effective_price_forecast", []),
         ):
+            # A paused plan can run on into its estimated part
+            if estimated_from is not None and start >= estimated_from:
+                break
             if start + length > now >= start:
                 self._started[start] = price
             elif start <= now:
