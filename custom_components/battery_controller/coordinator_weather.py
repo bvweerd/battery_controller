@@ -50,6 +50,8 @@ class WeatherDataCoordinator(DataUpdateCoordinator):
                 # so with two days the evening runs had barely 25 h left and
                 # the last hours of the 36 h DP horizon got no PV at all.
                 "forecast_days": "3",
+                # The past day shows how far an own outdoor sensor is off.
+                "past_days": "1",
             }
         )
 
@@ -135,6 +137,11 @@ class WeatherDataCoordinator(DataUpdateCoordinator):
                 for v in window:
                     last_known = float(v) if v is not None else last_known
                     temperature_forecast.append(last_known)
+            # The 24 hours before forecast_start_utc, oldest first; None = unknown.
+            temperature_past = [
+                float(v) if v is not None else None
+                for v in temperature[max(0, start_idx - 24) : start_idx]
+            ]
         except (TypeError, ValueError) as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
@@ -147,6 +154,7 @@ class WeatherDataCoordinator(DataUpdateCoordinator):
             "diffuse_forecast": [round(v, 1) for v in diffuse_forecast],
             "wind_speed_forecast": [round(v, 1) for v in wind_speed_forecast],
             "temperature_forecast": [round(v, 1) for v in temperature_forecast],
+            "temperature_past": temperature_past,
             "forecast_start_utc": now,
             "timestamp": dt_util.utcnow(),
         }

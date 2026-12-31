@@ -180,6 +180,9 @@ async def async_get_config_entry_diagnostics(
                     f"{h:02d}_{d}": round(v, 3)
                     for (h, d), v in model._hourly_pattern.items()
                 }
+            # With an outdoor sensor these fits take precedence over the pattern
+            if hasattr(model, "temperature_diagnostics"):
+                forecast_data["consumption_temperature"] = model.temperature_diagnostics
 
     # Optimization coordinator data
     optimization_data = {}

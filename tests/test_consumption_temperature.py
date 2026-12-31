@@ -232,3 +232,36 @@ async def test_temperature_failure_names_the_sensor_and_keeps_the_pattern(caplog
     assert "outdoor temperature history of sensor.outside" in caplog.text
     assert "Failed to update consumption pattern" not in caplog.text
     assert model._hourly_pattern
+
+
+async def test_a_sensor_that_reads_warmer_gives_the_same_forecast():
+    """The weather forecast is moved to the scale of the sensor."""
+    start = dt_util.as_local(NOW)
+    past = _hours(NOW - timedelta(days=1), NOW)
+    results = []
+    for bias in (0.0, 3.0):
+        stats = _stats()
+        for row in stats["sensor.outside"]:
+            row["mean"] += bias
+        model = _model(outdoor_temperature_sensor="sensor.outside")
+        await _learn(model, stats)
+        model.update_temperature_offset({h: _day_temperature(h) for h in past})
+        assert model._temperature_offset == pytest.approx(bias)
+        results.append(model.forecast(48, start, temperature_forecast=[4.0] * 48))
+        assert len(model.temperature_diagnostics["fits"]) == 24
+    assert results[0] == pytest.approx(results[1], abs=0.01)
+
+
+def test_offset_is_kept_when_too_few_hours_overlap():
+    model = _model(outdoor_temperature_sensor="sensor.outside")
+    model._temperature_offset = 1.5
+    model._measured_temperatures = {NOW: 9.0}
+    model.update_temperature_offset({NOW: 2.0})
+    assert model._temperature_offset == 1.5
+
+
+async def test_warning_names_the_jumping_counter(caplog):
+    await _pattern_with_counters(
+        {"sensor.import": [0.8, 0.8], "sensor.export": [0.0, 7000.0]}
+    )
+    assert "jump in a counter (sensor.export)" in caplog.text

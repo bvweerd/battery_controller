@@ -808,6 +808,16 @@ class ForecastCoordinator(DataUpdateCoordinator):
         wind_speed_steps = _expand(wind_speed_forecast)
         temperature_steps = _expand(temperature_forecast)
 
+        if weather_data and forecast_start:
+            past = weather_data.get("temperature_past", [])
+            self.consumption_model.update_temperature_offset(
+                {
+                    forecast_start - timedelta(hours=len(past) - i): value
+                    for i, value in enumerate(past)
+                    if value is not None
+                }
+            )
+
         # Consumption forecast via net_load_model (dummy PV so result = pure
         # consumption); the model works in hourly buckets, expanded to steps.
         # It takes its length from the radiation series, which a weather outage

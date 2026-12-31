@@ -91,7 +91,8 @@ The battery counters are set in each [battery subentry](#battery-subentry).
 By default each hour is the average of the same hour and weekday in the last 14 days, so two
 samples. That misses a change in the weather. With an **Outdoor temperature sensor**, each hour
 is learned from all 14 days, as a function of the average outdoor temperature of the past 24
-hours below 16 °C. The forecast then uses the Open-Meteo temperature.
+hours below 16 °C. The forecast then uses the Open-Meteo temperature,
+corrected for the average difference with your sensor over the past day.
 
 - The sensor needs long-term statistics (`state_class: measurement`).
 - Weekdays are no longer told apart. Leave the field empty when your weekly routine matters more

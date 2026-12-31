@@ -85,11 +85,11 @@ Updated consumption pattern from 1 energy sensors, 0 hourly buckets, 0 seasonal 
 | 0 hourly buckets, statistics exist | Wrong type, usually a `state_class` of `measurement`. See [verifying your consumption sensors](installation.md#verifying-your-consumption-sensors) |
 | A few hundred buckets, still too low | A term of the [household load](configuration.md#household-load) is missing. Each one logs a warning |
 
-If the forecast is only too low on cold days, set an
-[outdoor temperature sensor](configuration.md#heat-pump-or-electric-heating).
-
 Waiting does not help. After you correct the sensor, the last 14 days are read at the next
 refresh, within 15 minutes.
+
+If the forecast is only too low on cold days, set an
+[outdoor temperature sensor](configuration.md#heat-pump-or-electric-heating).
 
 If the forecast is too **high**, check the battery counters: without them, charging from the
 grid counts as consumption.
