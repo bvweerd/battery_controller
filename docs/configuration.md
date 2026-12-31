@@ -28,6 +28,7 @@ Only the **electricity price sensor** is required; see
 | Grid export sensors | kWh | Counter: delivered to the grid |
 | PV production sensors | kWh | Counter: total PV production |
 | Household load sensors | kWh | Counter: gross household load. Replaces the derivation below |
+| Outdoor temperature sensor | °C | Makes the consumption forecast [follow the weather](#heat-pump-or-electric-heating) |
 
 !!! danger "Do not confuse the kWh fields with the W fields"
     The W fields are live readings for real-time control; the kWh fields are counters for
@@ -84,6 +85,19 @@ The battery counters are set in each [battery subentry](#battery-subentry).
     | 5 kWh, all panels | AC charging only | 5 kWh | 3 kWh too high |
 
     If your hardware does not report the first pair, use **Household load sensors**.
+
+### Heat pump or electric heating
+
+By default each hour is the average of the same hour and weekday in the last 14 days, so two
+samples. That misses a change in the weather. With an **Outdoor temperature sensor**, each hour
+is learned from all 14 days, as a function of the average outdoor temperature of the past 24
+hours below 16 °C. The forecast then uses the Open-Meteo temperature.
+
+- The sensor needs long-term statistics (`state_class: measurement`).
+- Weekdays are no longer told apart. Leave the field empty when your weekly routine matters more
+  than the weather.
+- Until 7 days of shared history exist, or when the temperature is unknown, the weekday pattern
+  is used.
 
 ### Advanced
 

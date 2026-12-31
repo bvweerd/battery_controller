@@ -1,0 +1,196 @@
+"""Tests for the temperature-dependent consumption forecast."""
+
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from homeassistant.util import dt as dt_util
+
+from custom_components.battery_controller.forecast_models import (
+    ConsumptionForecastModel,
+    _TemperatureFit,
+)
+
+NOW = datetime(2026, 1, 20, 12, 0, tzinfo=UTC)
+START = NOW - timedelta(days=14)
+
+
+def _hours(start: datetime, end: datetime) -> list[datetime]:
+    count = int((end - start).total_seconds() // 3600)
+    return [start + timedelta(hours=h) for h in range(count)]
+
+
+def _day_temperature(moment: datetime) -> float:
+    """Alternate cold and mild spells of three days."""
+    return 0.0 if (moment - START).days // 3 % 2 else 10.0
+
+
+def _load(moment: datetime) -> float:
+    return 0.4 + 0.1 * (16.0 - _day_temperature(moment))
+
+
+async def _learn(model: ConsumptionForecastModel, stats: dict) -> list:
+    """Run the learner against fake statistics; return the recorder calls."""
+
+    def _fake(_func, _hass, start, end, ids, *_args):
+        return {
+            sid: [
+                {**row, "start": row["start"].timestamp()}
+                for row in stats.get(sid, [])
+                if start <= row["start"] < end
+            ]
+            for sid in ids
+            if sid in stats
+        }
+
+    instance = MagicMock()
+    instance.async_add_executor_job = AsyncMock(side_effect=_fake)
+    with (
+        patch(
+            "homeassistant.components.recorder.util.get_instance",
+            return_value=instance,
+        ),
+        patch.object(dt_util, "utcnow", return_value=NOW),
+    ):
+        await model.async_update_pattern()
+    return instance.async_add_executor_job.await_args_list
+
+
+def _model(**kwargs) -> ConsumptionForecastModel:
+    return ConsumptionForecastModel(
+        hass=MagicMock(), gross_load_sensors=["sensor.load"], **kwargs
+    )
+
+
+def _stats(temperature_from: datetime = START - timedelta(days=1)) -> dict:
+    return {
+        "sensor.load": [{"start": h, "change": _load(h)} for h in _hours(START, NOW)],
+        "sensor.outside": [
+            {"start": h, "mean": _day_temperature(h)}
+            for h in _hours(temperature_from, NOW)
+        ],
+    }
+
+
+async def test_colder_weather_raises_the_forecast():
+    model = _model(outdoor_temperature_sensor="sensor.outside")
+    calls = await _learn(model, _stats())
+    assert len(model._temperature_fits) == 24
+    # The recorder converts, so a Fahrenheit sensor works too.
+    assert calls[-1].args[6] == {"temperature": "°C"}
+
+    start = dt_util.as_local(NOW)
+    cold = model.forecast(48, start, temperature_forecast=[0.0] * 48)
+    mild = model.forecast(48, start, temperature_forecast=[12.0] * 48)
+    assert cold[40] == pytest.approx(2.0, abs=0.25)
+    assert mild[40] == pytest.approx(0.8, abs=0.25)
+
+
+async def test_without_sensor_the_temperature_is_ignored():
+    model = _model()
+    await _learn(model, _stats())
+    start = dt_util.as_local(NOW)
+    assert model.forecast(24, start, temperature_forecast=[-10.0] * 24) == (
+        model.forecast(24, start)
+    )
+    assert not model._outdoor_temperatures
+
+
+async def test_falls_back_to_the_pattern_without_temperature_history(caplog):
+    model = _model(outdoor_temperature_sensor="sensor.missing")
+    await _learn(model, _stats())
+    plain = _model()
+    await _learn(plain, _stats())
+    assert "Not enough shared history" in caplog.text
+    start = dt_util.as_local(NOW)
+    assert model.forecast(24, start) == plain.forecast(24, start)
+
+
+async def test_hours_beyond_the_temperature_forecast_use_the_pattern():
+    model = _model(outdoor_temperature_sensor="sensor.outside")
+    await _learn(model, _stats())
+    plain = _model()
+    await _learn(plain, _stats())
+    start = dt_util.as_local(NOW)
+    result = model.forecast(48, start, temperature_forecast=[0.0] * 12)
+    assert result[30:] == plain.forecast(48, start)[30:]
+
+
+async def test_passed_forecast_hours_bridge_the_daily_sensor_read():
+    """A day after learning, the past day is known from earlier forecasts."""
+    model = _model(outdoor_temperature_sensor="sensor.outside")
+    await _learn(model, _stats())
+    start = dt_util.as_local(NOW)
+    for hour in range(24):
+        model.forecast(1, start + timedelta(hours=hour), temperature_forecast=[0.0])
+    later = start + timedelta(hours=23)
+    assert model._heating_degrees(later) == pytest.approx(16.0)
+    with patch.object(dt_util, "now", return_value=later):
+        assert model.get_current_consumption() == model.forecast(1, later)[0]
+
+
+def test_fit_never_lowers_the_load_when_it_gets_colder():
+    fit = _TemperatureFit.from_samples([(0.0, 2.0), (10.0, 0.5)] * 5)
+    assert fit.slope == 0.0
+    assert fit.load(20.0) == pytest.approx(1.25)
+
+
+def test_fit_limits_extrapolation():
+    fit = _TemperatureFit.from_samples([(4.0, 0.5), (12.0, 1.5)] * 7)
+    assert fit.load(15.0) == fit.load(40.0)
+
+
+async def _pattern_with_counters(changes: dict[str, list[float]], **kwargs):
+    """Learn from one hour a day, at the same hour on consecutive weeks."""
+    first = NOW - timedelta(days=14)
+    stats = {
+        sid: [
+            {"start": first + timedelta(days=7 * i), "change": value}
+            for i, value in enumerate(values)
+        ]
+        for sid, values in changes.items()
+    }
+    model = ConsumptionForecastModel(
+        hass=MagicMock(),
+        grid_import_sensors=["sensor.import"],
+        grid_export_sensors=["sensor.export"],
+        **kwargs,
+    )
+    await _learn(model, stats)
+    local = dt_util.as_local(first)
+    return model._hourly_pattern.get((local.hour, local.weekday()))
+
+
+async def test_pv_counter_jump_uses_its_usual_production(caplog):
+    pattern = await _pattern_with_counters(
+        {
+            "sensor.import": [0.5, 0.5],
+            "sensor.export": [0.0, 0.0],
+            "sensor.pv": [0.4, 7440.0],
+        },
+        pv_production_sensors=["sensor.pv"],
+    )
+    assert pattern == pytest.approx(0.9)
+    assert "sensor.pv jumped" in caplog.text
+
+
+async def test_pv_counter_with_only_jumps_drops_the_hour():
+    pattern = await _pattern_with_counters(
+        {"sensor.import": [0.5], "sensor.export": [0.0], "sensor.pv": [7440.0]},
+        pv_production_sensors=["sensor.pv"],
+    )
+    assert pattern is None
+
+
+@pytest.mark.parametrize("counter", ["sensor.export", "sensor.charged"])
+async def test_jump_in_a_subtracted_counter_is_not_learned_as_zero(counter):
+    changes = {
+        "sensor.import": [0.8, 0.8],
+        "sensor.export": [0.0, 0.0],
+        "sensor.charged": [0.0, 0.0],
+    }
+    changes[counter] = [0.0, 5000.0]
+    pattern = await _pattern_with_counters(
+        changes, battery_charge_sensors=["sensor.charged"]
+    )
+    assert pattern == pytest.approx(0.8)
