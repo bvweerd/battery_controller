@@ -861,35 +861,42 @@ def effective_prices(
     price_forecast: list[float],
     feed_in_forecast: list[float] | None,
     charge_value: float,
-    discharge_value: float,
+    export_credit_forecast: list[float] | None = None,
 ) -> list[float]:
     """Price of one more kWh of consumption per step, when the plan is followed.
 
-    - The plan imports: the kWh is bought, at the buy price.
-    - The plan exports: the kWh costs its feed-in revenue.
-    - The battery balances the house: the kWh is stored less, or drawn extra.
-      It costs what it is worth in the battery (``charge_value`` and
-      ``discharge_value``, EUR per kWh AC), which lies between the two prices:
-      beyond them, buying or not exporting is the better alternative.
+    - The plan exports: the kWh costs its feed-in revenue, plus the storage tax
+      credit when it is battery energy that is exported less.
+    - The battery takes up the PV surplus: the kWh is stored less. It costs what
+      it would be worth in the battery (``charge_value``, EUR per kWh AC), which
+      lies between the two prices: beyond them, buying or not exporting is the
+      better alternative.
+    - Otherwise: the buy price. Also while the battery covers the house: the plan
+      discharges down to the price at which that just pays, wear and price spread
+      included, so buying is close to what the kWh costs. It is also what the kWh
+      costs when the battery cannot supply it.
 
     An exchange below one power step counts as balanced: the plan cannot follow
     the load more closely than that, so its sign says nothing.
     """
     balanced_kw = POWER_STEP_W / 1000
     prices: list[float] = []
-    for net_kw, power_kw, buy, sell in zip(
+    credits = export_credit_forecast or [0.0] * len(net_grid_kw)
+    for net_kw, power_kw, buy, sell, credit in zip(
         net_grid_kw,
         power_schedule_kw,
         price_forecast,
         feed_in_forecast or price_forecast,
+        credits,
     ):
         if net_kw < -balanced_kw:
-            prices.append(sell)
-        elif net_kw > balanced_kw or power_kw == 0:
-            prices.append(buy)
+            # Exporting more than the battery supplies: the next kWh is PV.
+            battery_energy = power_kw < 0 and net_kw >= power_kw
+            prices.append(sell + credit if battery_energy else sell)
+        elif net_kw <= balanced_kw and power_kw > 0:
+            prices.append(min(buy, max(sell, charge_value)))
         else:
-            stored = charge_value if power_kw > 0 else discharge_value
-            prices.append(min(buy, max(sell, stored)))
+            prices.append(buy)
     return prices
 
 

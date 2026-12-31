@@ -46,14 +46,13 @@ def test_net_grid_matches_the_cost_model(dc_coupled, power_kw, soc_kwh, dc_kw):
     assert net == [pytest.approx(cost / hours)]
 
 
-def _price(net_kw, power_kw, charge_value=0.2, discharge_value=0.25, feed_in=0.1):
+def _price(net_kw, power_kw, charge_value=0.2, feed_in=0.1):
     return effective_prices(
         [net_kw],
         [power_kw],
         [0.3],
         None if feed_in is None else [feed_in],
         charge_value,
-        discharge_value,
     )[0]
 
 
@@ -64,15 +63,27 @@ def test_buy_price_while_importing_and_feed_in_price_while_exporting(power_kw):
 
 
 @pytest.mark.parametrize("net_kw", [-0.05, 0.0, 0.05])
-def test_stored_value_while_the_battery_balances_the_house(net_kw):
+def test_stored_value_only_while_the_battery_takes_up_the_surplus(net_kw):
     assert _price(net_kw, 1.0) == 0.2
-    assert _price(net_kw, -1.0) == 0.25
-    assert _price(net_kw, 0.0) == 0.3  # idle: the next kWh is bought
+    assert _price(net_kw, -1.0) == 0.3  # covering the house
+    assert _price(net_kw, 0.0) == 0.3
 
 
 def test_stored_value_stays_between_the_two_prices():
     assert _price(0.0, 1.0, charge_value=0.02) == 0.1
-    assert _price(0.0, -1.0, discharge_value=0.9) == 0.3
+    assert _price(0.0, 1.0, charge_value=0.9) == 0.3
+
+
+def test_storage_tax_credit_counts_for_exported_battery_energy_only():
+    def price(net_kw, power_kw):
+        return effective_prices(
+            [net_kw], [power_kw], [0.3], [0.1], 0.2, export_credit_forecast=[0.09, 0.09]
+        )[0]
+
+    assert price(-1.0, -1.5) == pytest.approx(0.19)
+    assert price(-2.0, -1.5) == 0.1  # PV is exported on top: the next kWh is solar
+    assert price(-1.0, 0.0) == 0.1
+    assert price(1.0, -1.5) == 0.3
 
 
 def test_buy_price_without_feed_in_prices():

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1999,6 +2000,31 @@ async def test_effective_price_is_the_feed_in_price_during_a_surplus(optimizatio
         h.now + timedelta(hours=hour) for hour in range(3)
     ]
     assert data["estimated_prices_from"] is None
+
+
+@pytest.mark.asyncio
+async def test_stored_surplus_is_priced_after_wear_and_spread(optimization_run):
+    """Charging from PV: stored value minus what storing costs."""
+    h = optimization_run()
+    h.prices = [0.30, 0.30]
+    h.pv = [1.5, 0.0]
+    h.entry_options = {"min_price_spread": 0.04}
+    h.result = replace(
+        h._result(),
+        power_schedule_kw=[1.0, -0.5],
+        mode_schedule=["charging", "discharging"],
+        shadow_price_eur_kwh=0.25,
+    )
+
+    data = await h.run()
+
+    config = h.captured["battery_config"]
+    wear = h.captured["degradation_cost_per_kwh"]
+    assert wear > 0
+    stored = config.charge_efficiency * (0.25 - wear - 0.02)
+    assert 0.07 < stored < 0.30
+    # The battery covers the house in the second hour: the buy price
+    assert data["effective_price_forecast"] == pytest.approx([stored, 0.30])
 
 
 @pytest.mark.asyncio
