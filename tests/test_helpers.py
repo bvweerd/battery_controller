@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.core import State
 from homeassistant.util import dt as dt_util
 
 from custom_components.battery_controller import helpers as h
@@ -23,6 +24,7 @@ from custom_components.battery_controller.helpers import (
     resample_forecast,
     resample_to_steps,
     safe_float,
+    started_prices_today,
 )
 
 
@@ -1757,3 +1759,43 @@ def test_zero_price_entry_is_kept():
     assert h._normalize_price_value({"value": 0}) == 0.0
     assert h._normalize_price_value({"price": 0.0}) == 0.0
     assert h._normalize_price_value({"value": None, "price": 0.12}) == 0.12
+
+
+class TestStartedPricesToday:
+    """Prices of today so far, for graphs that look back."""
+
+    @staticmethod
+    def _run(freezer, attributes, unit="EUR/kWh"):
+        midnight = dt_util.start_of_local_day() + timedelta(days=1)
+        freezer.move_to(midnight + timedelta(hours=2, minutes=10))
+        attributes = attributes(midnight) if callable(attributes) else attributes
+        state = State(
+            "sensor.price", "0.2", {"unit_of_measurement": unit, **attributes}
+        )
+        first = dt_util.as_utc(midnight)
+        return {
+            (start - first).total_seconds() / 3600: price
+            for start, price in started_prices_today(state).items()
+        }
+
+    def test_timestamps(self, freezer):
+        def _attributes(midnight):
+            return {
+                "net_prices_today": [
+                    {
+                        "start": (midnight + timedelta(hours=h)).isoformat(),
+                        "value": h / 10,
+                    }
+                    for h in range(-1, 24)
+                ]
+            }
+
+        assert self._run(freezer, _attributes) == {0: 0.0, 1: 0.1, 2: 0.2}
+
+    def test_position_and_missing_value(self, freezer):
+        prices = [100.0, None, *[300.0] * 22]
+        result = self._run(freezer, {"today": prices}, unit="EUR/MWh")
+        assert result == pytest.approx({0: 0.1, 2: 0.3})
+
+    def test_no_day_list(self, freezer):
+        assert self._run(freezer, {"forecast": [0.1, 0.2]}) == {}

@@ -49,6 +49,7 @@ from .helpers import (
     extract_price_forecast_with_timestamps,
     hold_missing_periods,
     resample_to_steps,
+    started_prices_today,
     state_has_value,
     synthesize_timestamps,
     usable_state,
@@ -1610,6 +1611,10 @@ class OptimizationCoordinator(FailSafeControl):
                 export_credit_forecast=result.export_credit_forecast,
             ),
             "price_period_starts": price_start_times[:n_steps],
+            # Buy prices of today so far, for graphs that look back.
+            "started_prices_today": (
+                started_prices_today(price_state) if price_state is not None else {}
+            ),
             # Prices from here on are estimates of the historical model.
             "estimated_prices_from": (
                 price_start_times[known_steps]

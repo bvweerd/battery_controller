@@ -13,10 +13,11 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
@@ -638,11 +639,14 @@ class BatteryShadowPriceSensor(BatteryControllerSensor):
         }
 
 
-class EffectivePriceSensor(BatteryControllerSensor):
+class EffectivePriceSensor(BatteryControllerSensor, RestoreEntity):
     """Price of one more kWh of consumption, given the forecasts and the plan.
 
     See effective_prices. It assumes that the battery follows the plan, so it
     does not reflect a manual setpoint.
+
+    The plan only looks ahead. The price of every period that has started today
+    is kept, also across a restart, so that a graph can show the whole day.
     """
 
     _attr_translation_key = "effective_price"
@@ -651,6 +655,70 @@ class EffectivePriceSensor(BatteryControllerSensor):
     # Long lists that change every run: keep them out of the recorder.
     _unrecorded_attributes = frozenset({"raw_today", "raw_tomorrow"})
     _key = "effective_price"
+
+    def __init__(
+        self,
+        coordinator: OptimizationCoordinator,
+        device: DeviceInfo,
+        entry: ConfigEntry,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, device, entry)
+        # UTC start of each period of today that has started → its price
+        self._started: dict[datetime, float] = {}
+        self._remember_started()
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the prices of the periods before the restart."""
+        await super().async_added_to_hass()
+        if (stored := await self.async_get_last_extra_data()) is None:
+            return
+        restored: dict[datetime, float] = {}
+        for stamp, price in (stored.as_dict().get("started") or {}).items():
+            start = dt_util.parse_datetime(stamp)
+            if start is not None and isinstance(price, (int, float)):
+                restored[dt_util.as_utc(start)] = float(price)
+        self._started = {**restored, **self._started}
+        self._remember_started()
+
+    @property
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Return the prices to keep across a restart."""
+        return RestoredExtraData(
+            {"started": {s.isoformat(): price for s, price in self._started.items()}}
+        )
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._remember_started()
+        super()._handle_coordinator_update()
+
+    def _remember_started(self) -> None:
+        """Keep the planned price of every period of today that has started."""
+        data = self.coordinator.data or {}
+        now = dt_util.utcnow()
+        length = timedelta(minutes=data.get("price_interval") or 60)
+        for start, price in zip(
+            data.get("price_period_starts", []),
+            data.get("effective_price_forecast", []),
+        ):
+            if start + length > now >= start:
+                self._started[start] = price
+            elif start <= now:
+                # Over already: a later plan must not rewrite it
+                self._started.setdefault(start, price)
+        midnight = dt_util.as_utc(dt_util.start_of_local_day())
+        self._started = {s: p for s, p in self._started.items() if s >= midnight}
+
+    def _price_of_started(
+        self, start: datetime, length: timedelta, buy: dict[datetime, float]
+    ) -> float | None:
+        """The kept price of a period, or else what buying cost then."""
+        if start in self._started:
+            return self._started[start]
+        # The price list can be coarser than the plan, never by more than an hour
+        covering = [s for s in buy if s <= start < s + max(length, timedelta(hours=1))]
+        return buy[max(covering)] if covering else None
 
     def _periods(self) -> list[tuple[datetime, datetime, float]]:
         """Start, end and price of every planned period that is not over yet.
@@ -677,15 +745,14 @@ class EffectivePriceSensor(BatteryControllerSensor):
             return None
         return round(periods[0][2], 5)
 
-    @staticmethod
     def _whole_day(
-        day: datetime, periods: list[tuple[datetime, datetime, float]]
+        self, day: datetime, periods: list[tuple[datetime, datetime, float]]
     ) -> list[dict[str, Any]]:
         """Every period of a local day; empty when the plan does not reach it.
 
         Price cards often place values by position instead of by time, so a
-        period without a plan (it is over, or beyond the horizon) keeps its
-        place with the value None.
+        period keeps its place. One that is over has the price it had; one
+        without any price, such as beyond the horizon, has the value None.
         """
         midnight = dt_util.as_utc(day)
         next_midnight = dt_util.as_utc(day + timedelta(days=1))
@@ -697,10 +764,14 @@ class EffectivePriceSensor(BatteryControllerSensor):
         if not planned:
             return []
         length = periods[0][1] - periods[0][0]
+        first_planned = periods[0][0]
+        buy = (self.coordinator.data or {}).get("started_prices_today") or {}
         entries: list[dict[str, Any]] = []
         start = midnight
         while start < next_midnight:
             price = planned.get(start)
+            if price is None and start < first_planned:
+                price = self._price_of_started(start, length, buy)
             entries.append(
                 {
                     "start": dt_util.as_local(start).isoformat(),

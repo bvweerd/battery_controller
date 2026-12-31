@@ -373,6 +373,38 @@ def extract_price_forecast_with_timestamps(
     return _drop_elapsed_periods(prices, start_times, interval)
 
 
+def started_prices_today(state: State) -> dict[datetime, float]:
+    """Return today's prices in EUR/kWh of the periods that have started.
+
+    For looking back only; keyed by UTC start. Empty when the sensor does not
+    publish the whole day.
+    """
+    first = dt_util.as_utc(dt_util.start_of_local_day())
+    now = dt_util.utcnow()
+    for attribute in ("net_prices_today", "raw_today", "today"):
+        entries = state.attributes.get(attribute)
+        if not isinstance(entries, (list, tuple)) or not entries:
+            continue
+        interval = _detect_interval_from_entries(entries)
+        prices: dict[datetime, float] = {}
+        for index, entry in enumerate(entries):
+            # Without timestamps the position since midnight is the time.
+            start = first + timedelta(minutes=index * interval)
+            if isinstance(entry, dict):
+                stamp = entry.get("start") or entry.get("from") or entry.get("time")
+                if isinstance(stamp, str):
+                    stamp = dt_util.parse_datetime(stamp)
+                if isinstance(stamp, datetime):
+                    start = dt_util.as_utc(stamp)
+            price = _normalize_price_value(entry)
+            if price is not None and first <= start <= now:
+                prices[start] = price
+        if prices:
+            scale = price_unit_scale(state, list(prices.values()))
+            return {start: price * scale for start, price in prices.items()}
+    return {}
+
+
 def _drop_elapsed_periods(
     prices: list[float],
     start_times: list[datetime],
