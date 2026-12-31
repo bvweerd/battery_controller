@@ -967,6 +967,16 @@ class TestEffectivePriceSensor:
         self._update(sensor, self._planned(utc + timedelta(days=1), [0.5]))
         assert list(sensor._started.values()) == [0.5]
 
+    def test_prices_are_kept_when_the_model_extends_the_horizon(self, freezer):
+        utc = dt_util.as_utc(dt_util.start_of_local_day() + timedelta(days=1))
+        freezer.move_to(utc + timedelta(minutes=5))
+        sensor = self._sensor(
+            self._planned(utc, [0.1], price_forecast_source="live+historical_model")
+        )
+        assert sensor.extra_restore_state_data.as_dict() == {
+            "started": {utc.isoformat(): 0.1}
+        }
+
     def test_estimates_are_not_kept(self, freezer):
         """During an outage of the price sensor the plan rests on a model."""
         utc = dt_util.as_utc(dt_util.start_of_local_day() + timedelta(days=1))
