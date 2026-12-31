@@ -1986,6 +1986,36 @@ async def test_feed_in_sensor_without_usable_periods_uses_fixed_price(
 
 
 @pytest.mark.asyncio
+async def test_effective_price_is_the_feed_in_price_during_a_surplus(optimization_run):
+    """Only the hour the plan exports in is priced at the feed-in price."""
+    h = optimization_run()
+    h.prices = [0.20, 0.22, 0.24]
+    h.pv = [0.0, 3.0, 0.0]
+
+    data = await h.run()
+
+    assert data["effective_price_forecast"] == pytest.approx([0.20, 0.07, 0.24])
+    assert data["price_period_starts"] == [
+        h.now + timedelta(hours=hour) for hour in range(3)
+    ]
+    assert data["estimated_prices_from"] is None
+
+
+@pytest.mark.asyncio
+async def test_estimated_prices_are_marked(optimization_run, monkeypatch):
+    """The model extends the horizon; its first period is published."""
+    h = optimization_run()
+    h.price_model_has_data = True
+    monkeypatch.setattr(
+        h.coord._price_model, "forecast", lambda hours=24, **_kw: [0.2] * hours
+    )
+
+    data = await h.run()
+
+    assert data["estimated_prices_from"] == h.now + timedelta(hours=2)
+
+
+@pytest.mark.asyncio
 async def test_zero_grid_disabled_publishes_battery_controlled_setpoint(
     hass, optimization_run
 ):

@@ -42,6 +42,7 @@ from custom_components.battery_controller.sensor import (
     ConsumptionForecastSensor,
     CurrentGridPowerSensor,
     DischargeEfficiencyCalibrationSensor,
+    EffectivePriceSensor,
     NetGridForecastSensor,
     OptimizationStatusSensor,
     PVArrayCalibrationSensor,
@@ -822,6 +823,72 @@ class TestBatteryShadowPriceSensor:
 
 
 # ---------------------------------------------------------------------------
+# EffectivePriceSensor
+# ---------------------------------------------------------------------------
+
+
+class TestEffectivePriceSensor:
+    def _sensor(self, data=None):
+        return EffectivePriceSensor(
+            _make_opt_coord(data), _make_device(), _make_entry()
+        )
+
+    def _hourly(self, first_start, prices):
+        return self._sensor(
+            {
+                "price_period_starts": [
+                    first_start + timedelta(hours=i) for i in range(len(prices))
+                ],
+                "effective_price_forecast": prices,
+                "price_interval": 60,
+            }
+        )
+
+    def test_state_is_the_current_period(self):
+        start = dt_util.utcnow() - timedelta(minutes=10)
+        assert self._hourly(start, [0.123456, 0.3]).native_value == 0.12346
+
+    def test_paused_plan_moves_on_with_the_clock(self):
+        start = dt_util.utcnow() - timedelta(minutes=70)
+        assert self._hourly(start, [0.1, 0.3]).native_value == 0.3
+
+    def test_unknown_once_the_plan_has_run_out(self):
+        start = dt_util.utcnow() - timedelta(hours=5)
+        assert self._hourly(start, [0.1, 0.3]).native_value is None
+
+    def test_unknown_without_a_plan(self):
+        sensor = self._sensor({})
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {
+            "raw_today": [],
+            "raw_tomorrow": [],
+            "estimated_from": None,
+        }
+
+    def test_forecast_is_split_on_local_days(self, freezer):
+        midnight = dt_util.start_of_local_day() + timedelta(days=1)
+        freezer.move_to(midnight - timedelta(minutes=20))
+        starts = [
+            dt_util.as_utc(midnight + timedelta(minutes=m))
+            for m in (-30, -15, 0, 15, 24 * 60)
+        ]
+        attrs = self._sensor(
+            {
+                "price_period_starts": starts,
+                "effective_price_forecast": [0.1, 0.2, 0.3, 0.4, 0.5],
+                "estimated_prices_from": starts[2],
+                "price_interval": 15,
+            }
+        ).extra_state_attributes
+        assert [p["value"] for p in attrs["raw_today"]] == [0.1, 0.2]
+        # The day after tomorrow is left out
+        assert [p["value"] for p in attrs["raw_tomorrow"]] == [0.3, 0.4]
+        assert attrs["raw_today"][1]["end"] == attrs["raw_tomorrow"][0]["start"]
+        assert attrs["raw_tomorrow"][0]["start"] == midnight.isoformat()
+        assert attrs["estimated_from"] == midnight.isoformat()
+
+
+# ---------------------------------------------------------------------------
 # CurrentGridPowerSensor
 # ---------------------------------------------------------------------------
 
@@ -1171,7 +1238,7 @@ async def test_sensor_async_setup_entry_no_subentries():
 
     # Main entity list added
     assert len(added_calls) >= 1
-    assert len(added_calls[0][0]) == 18  # 18 main sensors
+    assert len(added_calls[0][0]) == 19  # 19 main sensors
 
 
 @pytest.mark.asyncio
@@ -1369,6 +1436,7 @@ _NATIVE_VALUE_SENSORS = [
     (WindSpeedSensor, "forecast"),
     (BatteryDailySavingsSensor, "opt"),
     (BatteryShadowPriceSensor, "opt"),
+    (EffectivePriceSensor, "opt"),
     (CurrentGridPowerSensor, "opt"),
     (BatteryGridSetpointSensor, "opt"),
     (BatteryControlModeSensor, "opt"),
@@ -1381,6 +1449,7 @@ _EXTRA_ATTR_SENSORS = [
     (PVForecastSensor, "forecast"),
     (BatteryDailySavingsSensor, "opt"),
     (BatteryShadowPriceSensor, "opt"),
+    (EffectivePriceSensor, "opt"),
 ]
 
 

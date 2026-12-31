@@ -790,6 +790,109 @@ def calculate_step_cost(
     return grid_cost + degradation_cost + arbitrage_cost
 
 
+def planned_net_grid_kw(
+    battery_config: BatteryConfig,
+    power_schedule_kw: list[float],
+    soc_schedule_kwh: list[float],
+    pv_forecast: list[float],
+    consumption_forecast: list[float],
+    step_durations_hours: list[float],
+    pv_dc_forecast: list[float] | None = None,
+) -> list[float]:
+    """Grid exchange per step when the plan is followed (positive = import).
+
+    Same power balance as calculate_step_cost, without the export cap: a
+    curtailed export is still a surplus.
+    """
+    net_grid_kw: list[float] = []
+    for t, (power_kw, soc_kwh, pv_kw, load_kw, hours) in enumerate(
+        zip(
+            power_schedule_kw,
+            soc_schedule_kwh,
+            pv_forecast,
+            consumption_forecast,
+            step_durations_hours,
+        )
+    ):
+        dc_w = (
+            max(0.0, pv_dc_forecast[t]) * 1000
+            if pv_dc_forecast and t < len(pv_dc_forecast)
+            else 0.0
+        )
+        dc_eff = battery_config.pv_dc_efficiency
+        if (
+            dc_w > 0
+            and power_kw >= 0
+            and battery_config.pv_dc_coupled
+            and hours > 0
+            and dc_eff > 0
+        ):
+            # The battery absorbs DC PV on its own, on top of an AC charge.
+            ac_stored_wh = (
+                power_kw
+                * 1000
+                * hours
+                * interpolate_efficiency(
+                    battery_config.charge_efficiency_curve_parsed, power_kw
+                )
+            )
+            absorbed_wh = passive_dc_charge_wh(
+                dc_w,
+                dc_eff,
+                hours,
+                max(0.0, (battery_config.max_soc_kwh - soc_kwh) * 1000 - ac_stored_wh),
+                charge_budget_wh(
+                    battery_config.max_charge_power_kw, hours, ac_stored_wh
+                ),
+            )
+            dc_w = max(0.0, dc_w - absorbed_wh / hours / dc_eff)
+        net_grid_kw.append(
+            load_kw
+            - max(0.0, pv_kw)
+            - dc_w * DC_TO_AC_INVERTER_EFFICIENCY / 1000
+            + power_kw
+        )
+    return net_grid_kw
+
+
+def effective_prices(
+    net_grid_kw: list[float],
+    power_schedule_kw: list[float],
+    price_forecast: list[float],
+    feed_in_forecast: list[float] | None,
+    charge_value: float,
+    discharge_value: float,
+) -> list[float]:
+    """Price of one more kWh of consumption per step, when the plan is followed.
+
+    - The plan imports: the kWh is bought, at the buy price.
+    - The plan exports: the kWh costs its feed-in revenue.
+    - The battery balances the house: the kWh is stored less, or drawn extra.
+      It costs what it is worth in the battery (``charge_value`` and
+      ``discharge_value``, EUR per kWh AC), which lies between the two prices:
+      beyond them, buying or not exporting is the better alternative.
+
+    An exchange below one power step counts as balanced: the plan cannot follow
+    the load more closely than that, so its sign says nothing.
+    """
+    balanced_kw = POWER_STEP_W / 1000
+    prices: list[float] = []
+    for net_kw, power_kw, buy, sell in zip(
+        net_grid_kw,
+        power_schedule_kw,
+        price_forecast,
+        feed_in_forecast or price_forecast,
+    ):
+        if net_kw < -balanced_kw:
+            prices.append(sell)
+        elif net_kw > balanced_kw or power_kw == 0:
+            prices.append(buy)
+        else:
+            stored = charge_value if power_kw > 0 else discharge_value
+            prices.append(min(buy, max(sell, stored)))
+    return prices
+
+
 def optimize_battery_schedule(
     battery_config: BatteryConfig,
     current_soc_kwh: float,

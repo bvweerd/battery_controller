@@ -28,6 +28,7 @@ entity IDs from the translation: [find yours](inverter-control.md#which-sensor-t
 | State of Charge *[Name]* | % | Per battery |
 | Total Battery Power | kW | Measured power of all batteries |
 | Shadow Price of Storage | EUR/kWh | [Value of one more kWh](algorithm.md#8-shadow-price) in the battery now. Usable as a threshold in your own automations |
+| Effective Electricity Price | EUR/kWh | What one more kWh of consumption costs now: the buy price while the plan imports, the feed-in price while it exports, and the value of stored energy while the battery balances the house. Assumes the battery follows the plan. The forecast is in `raw_today` and `raw_tomorrow` (Nord Pool format), from the current price period on; from `estimated_from` it rests on estimated prices |
 | Estimated Savings | EUR | Benefit of the **current plan** over its horizon, compared with no battery action. Recalculated every run, so not a running total. Attributes: `baseline_cost`, `optimized_cost`, and with a [storage tax credit](configuration.md#storage-tax-credit) `storage_tax_credit` (estimate in EUR) and `grid_energy_share` |
 
 ### Forecast

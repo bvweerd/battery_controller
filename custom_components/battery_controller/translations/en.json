@@ -386,6 +386,9 @@
       "shadow_price": {
         "name": "Shadow Price of Storage"
       },
+      "effective_price": {
+        "name": "Effective Electricity Price"
+      },
       "current_grid_power": {
         "name": "Current Grid Power"
       },

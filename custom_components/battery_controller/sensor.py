@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, cast
 
 from homeassistant.components.sensor import (
@@ -69,6 +69,7 @@ async def async_setup_entry(
             # Financial sensors
             BatteryDailySavingsSensor(optimization_coordinator, device, entry),
             BatteryShadowPriceSensor(optimization_coordinator, device, entry),
+            EffectivePriceSensor(optimization_coordinator, device, entry),
             # Grid control sensors
             CurrentGridPowerSensor(optimization_coordinator, device, entry),
             BatteryGridSetpointSensor(optimization_coordinator, device, entry),
@@ -634,6 +635,80 @@ class BatteryShadowPriceSensor(BatteryControllerSensor):
             # Maximum buy price at which charging is still economically justified:
             # 1 kWh bought stores only sqrt(RTE) kWh, worth lambda * sqrt(RTE).
             "charge_threshold_eur_kwh": round(shadow_price * sqrt_rte_val, 4),
+        }
+
+
+class EffectivePriceSensor(BatteryControllerSensor):
+    """Price of one more kWh of consumption, given the forecasts and the plan.
+
+    See effective_prices. It assumes that the battery follows the plan, so it
+    does not reflect a manual setpoint.
+    """
+
+    _attr_translation_key = "effective_price"
+    _attr_native_unit_of_measurement = "EUR/kWh"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    # Long lists that change every run: keep them out of the recorder.
+    _unrecorded_attributes = frozenset({"raw_today", "raw_tomorrow"})
+    _key = "effective_price"
+
+    def _periods(self) -> list[tuple[datetime, datetime, float]]:
+        """Start, end and price of every planned period that is not over yet.
+
+        A paused optimizer keeps publishing its last plan, so the first entry
+        of that plan is not necessarily the current one.
+        """
+        data = self.coordinator.data or {}
+        length = timedelta(minutes=data.get("price_interval") or 60)
+        now = dt_util.utcnow()
+        return [
+            (start, start + length, price)
+            for start, price in zip(
+                data.get("price_period_starts", []),
+                data.get("effective_price_forecast", []),
+            )
+            if start + length > now
+        ]
+
+    @property
+    def native_value(self) -> float | None:
+        periods = self._periods()
+        if not periods or periods[0][0] > dt_util.utcnow():
+            return None
+        return round(periods[0][2], 5)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Forecast in the Nord Pool format, which many price cards can read.
+
+        Starts at the current price period: there is no plan for the past.
+        """
+        if self.coordinator.data is None:
+            return {}
+        today = dt_util.now().date()
+        days: dict[date, list[dict[str, Any]]] = {
+            today: [],
+            today + timedelta(days=1): [],
+        }
+        for start, end, price in self._periods():
+            local = dt_util.as_local(start)
+            if local.date() in days:
+                days[local.date()].append(
+                    {
+                        "start": local.isoformat(),
+                        "end": dt_util.as_local(end).isoformat(),
+                        "value": round(price, 5),
+                    }
+                )
+        raw_today, raw_tomorrow = days.values()
+        estimated_from = self.coordinator.data.get("estimated_prices_from")
+        return {
+            "raw_today": raw_today,
+            "raw_tomorrow": raw_tomorrow,
+            # Later prices are not published yet but estimated from history.
+            "estimated_from": (
+                dt_util.as_local(estimated_from).isoformat() if estimated_from else None
+            ),
         }
 
 
