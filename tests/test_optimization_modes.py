@@ -1007,3 +1007,21 @@ def test_offset_only_applies_when_the_plan_leaves_the_battery_free(
     coord._control_mode = MODE_HYBRID
     coord._resolve_controller_mode("idle", -500.0)
     assert coord._zero_grid_offset_applies is False
+
+
+@pytest.mark.parametrize(("shadow", "applies"), [(0.03, False), (0.30, True)])
+def test_hybrid_plus_offset_does_not_store_what_is_not_worth_storing(
+    hass, shadow, applies
+):
+    """When storing PV surplus does not pay, neither does an import offset."""
+    coord = _make_coordinator(hass)
+    coord._control_mode = MODE_HYBRID_PLUS
+    coord._power_consumption_sensors = ["sensor.c"]
+    result = MagicMock(
+        optimal_mode="idle",
+        optimal_power_kw=0.0,
+        surplus_value_eur_kwh=shadow,
+        mode_schedule=["idle", "idle"],
+    )
+
+    assert _offset_applies(coord, result, grid_w=50.0, feed_in=0.10) is applies

@@ -287,8 +287,6 @@ class ModeResolution(CalibrationScoring):
                 has_upcoming_discharge = any(
                     m == ACTION_DISCHARGING for m in result.mode_schedule[1:]
                 )
-                # With a discharge to come, zero_grid only captures surplus.
-                self._zero_grid_capture_only = has_upcoming_discharge
                 # Hysteresis: use a ±hybrid_deadband_w band (the user-tunable
                 # zero-grid deadband) around the 0 W crossing so a surplus
                 # hovering near zero (e.g. consumption ≈ PV production) doesn't
@@ -314,6 +312,9 @@ class ModeResolution(CalibrationScoring):
                         max(0.0, surplus_w) / 1000.0,
                     )
                 self._surplus_capture_blocked = capture_blocked
+                # With a discharge to come zero_grid only captures surplus, and
+                # when not even surplus is worth storing, grid power is not.
+                self._zero_grid_capture_only = has_upcoming_discharge or capture_blocked
                 if has_upcoming_discharge and not has_pv_surplus:
                     # Preserve capacity (discharge planned, no PV surplus)
                     effective_mode = ACTION_IDLE

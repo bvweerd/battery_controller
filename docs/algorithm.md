@@ -283,7 +283,8 @@ zero-grid would stall at 0 W once the PV inverter curtails.
 
 The **Zero Grid Offset** applies in Zero Grid mode, and in the hybrid modes when a planned idle
 has no later discharge or the surplus covers a planned charge. In the other zero-grid steps the
-plan holds the battery or a trade with the grid was refused, so those regulate to 0 W. The
+plan holds the battery, a trade with the grid was refused, or Hybrid+ found storing not
+worthwhile, so those regulate to 0 W. The
 offset only steers the real-time loop; the DP does not know it.
 
 **PV Curtailed switch.** For PV inverters that shut down at negative prices: the optimizer
