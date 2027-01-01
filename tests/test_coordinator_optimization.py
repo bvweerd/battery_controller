@@ -1914,7 +1914,9 @@ def test_controller_tuning_follows_the_live_options(hass, monkeypatch):
     }
     monkeypatch.setattr(hass.config_entries, "async_get_entry", lambda eid: live_entry)
 
+    coord._zero_grid_offset_applies = True
     coord._control_action(
+        grid_is_live=True,
         current_grid_w=0.0,
         current_soc_kwh=5.0,
         current_battery_w=0.0,

@@ -93,16 +93,6 @@ class ModeResolution(CalibrationScoring):
         """
         return battery_power_w - current_grid_w
 
-    def _capturable_surplus_w(self, surplus_w: float) -> float:
-        """PV surplus that is left for the battery when zero-grid runs, in W.
-
-        With an export offset the loop leaves that much for the grid, and would
-        discharge to reach it when the surplus is smaller. Such a surplus is
-        nothing to capture. An import offset adds no surplus: counting it would
-        start a charge from the grid while the plan holds the battery.
-        """
-        return surplus_w + min(0.0, self._zero_grid_offset_w())
-
     def _should_charge_from_grid(
         self,
         shadow_price_eur_kwh: float,
@@ -190,6 +180,11 @@ class ModeResolution(CalibrationScoring):
             Controller mode string for ZeroGridController.
         """
         realtime_control = self._realtime_control_enabled
+        # The flag is only kept up to date by the hybrid modes, so zero_grid
+        # mode must not read what the last hybrid step left in it.
+        self._zero_grid_offset_applies = effective_mode == "zero_grid" and (
+            self._control_mode == MODE_ZERO_GRID or not self._zero_grid_capture_only
+        )
 
         if effective_mode == "zero_grid":
             return "zero_grid"
@@ -208,9 +203,7 @@ class ModeResolution(CalibrationScoring):
                 self._last_idle_upgrade_decision = ACTION_IDLE
                 return ACTION_IDLE
             band = self._hybrid_deadband_w()
-            surplus_w = self._capturable_surplus_w(
-                self._net_surplus_w(current_grid_w, battery_power_w)
-            )
+            surplus_w = self._net_surplus_w(current_grid_w, battery_power_w)
             if self._last_idle_upgrade_decision == "zero_grid":
                 # Was capturing surplus; keep doing so until it has genuinely
                 # disappeared (the house draws more than the PV delivers).
@@ -294,18 +287,19 @@ class ModeResolution(CalibrationScoring):
                 has_upcoming_discharge = any(
                     m == ACTION_DISCHARGING for m in result.mode_schedule[1:]
                 )
+                # With a discharge to come, zero_grid only captures surplus.
+                self._zero_grid_capture_only = has_upcoming_discharge
                 # Hysteresis: use a ±hybrid_deadband_w band (the user-tunable
                 # zero-grid deadband) around the 0 W crossing so a surplus
                 # hovering near zero (e.g. consumption ≈ PV production) doesn't
                 # flip idle/zero_grid every realtime tick.
-                capturable_w = self._capturable_surplus_w(surplus_w)
                 if self._last_hybrid_idle_decision == "zero_grid":
                     # Was capturing surplus; keep doing so until it has
                     # genuinely disappeared.
-                    has_pv_surplus = capturable_w > -hybrid_deadband_w
+                    has_pv_surplus = surplus_w > -hybrid_deadband_w
                 else:
                     # Was idle; only start capturing once surplus is solid.
-                    has_pv_surplus = capturable_w > hybrid_deadband_w
+                    has_pv_surplus = surplus_w > hybrid_deadband_w
                 # Hybrid+: check the forecast before capturing surplus. The
                 # shadow price λ already prices in upcoming cheap-surplus hours
                 # (e.g. the midday PV peak at low prices): when λ × sqrt(RTE)
@@ -400,6 +394,7 @@ class ModeResolution(CalibrationScoring):
                     effective_power = 0.0
                     self._last_hybrid_decision = effective_mode
                     self._surplus_capture_blocked = not capture
+                    self._zero_grid_capture_only = True
             elif result.optimal_mode == ACTION_CHARGING:
                 effective_mode, effective_power = self._resolve_charge_mode(
                     result,
@@ -501,9 +496,6 @@ class ModeResolution(CalibrationScoring):
             self._last_hybrid_charge_decision = ACTION_CHARGING
             return ACTION_CHARGING, surplus_w / 1000
 
-        # From here on the surplus is what zero_grid would store.
-        surplus_w = self._capturable_surplus_w(surplus_w)
-
         # Hysteresis: apply a ±5% band around the coverage threshold (same
         # pattern as the discharge decision) so PV surplus hovering near
         # _SURPLUS_COVERS_PLAN_FRACTION of the planned charge power doesn't
@@ -519,6 +511,7 @@ class ModeResolution(CalibrationScoring):
             # dynamically match the actual surplus instead of fixed-rate
             # charging. Fixed charging may import from grid when clouds pass.
             self._last_hybrid_charge_decision = "zero_grid"
+            self._zero_grid_capture_only = False
             return "zero_grid", 0.0
 
         if self._should_charge_from_grid(
@@ -540,6 +533,7 @@ class ModeResolution(CalibrationScoring):
         # whatever surplus exists, and hold when there is none. The DP charges
         # later, when the sun (or a cheaper hour) delivers.
         self._grid_charge_vetoed = True
+        self._zero_grid_capture_only = True
         if self._last_hybrid_charge_decision == "zero_grid":
             surplus_present = surplus_w > -deadband_w
         else:

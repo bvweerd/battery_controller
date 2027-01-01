@@ -959,24 +959,51 @@ def test_solar_surplus_is_not_captured_for_the_storage_tax_credit(hass, solar_va
     assert captured is (solar_value is None)
 
 
-def test_idle_hold_does_not_discharge_for_an_export_offset(hass, monkeypatch):
-    """A surplus smaller than the export offset is nothing to capture."""
+def _offset_applies(coord, result, *, grid_w, feed_in=0.05, price=0.30):
+    mode, _ = coord._resolve_effective_mode(
+        result, grid_w, [feed_in], 50.0, current_price=price
+    )
+    assert coord._resolve_controller_mode(mode, grid_w) == "zero_grid"
+    return coord._zero_grid_offset_applies
+
+
+@pytest.mark.parametrize(
+    ("optimal_mode", "power_kw", "shadow", "later", "grid_w", "applies"),
+    [
+        # The plan leaves the battery free.
+        ("idle", 0.0, 0.20, "idle", 500.0, True),
+        ("charging", 1.0, 0.20, "idle", -2000.0, True),
+        # Held for a later discharge: surplus only.
+        ("idle", 0.0, 0.20, "discharging", -500.0, False),
+        # Buying the rest of the charge was refused.
+        ("charging", 3.0, 0.10, "idle", -200.0, False),
+        # The discharge was refused.
+        ("discharging", -1.0, 0.50, "idle", -100.0, False),
+    ],
+)
+def test_offset_only_applies_when_the_plan_leaves_the_battery_free(
+    hass, optimal_mode, power_kw, shadow, later, grid_w, applies
+):
+    """An offset must not buy or sell what the plan or arbitration refused."""
     coord = _make_coordinator(hass)
     coord._control_mode = MODE_HYBRID
     coord._power_consumption_sensors = ["sensor.c"]
-    monkeypatch.setattr(coord, "_zero_grid_offset_w", lambda: -300.0)
+    result = MagicMock(
+        optimal_mode=optimal_mode,
+        optimal_power_kw=power_kw,
+        shadow_price_eur_kwh=shadow,
+        surplus_value_eur_kwh=shadow,
+        current_export_credit=0.0,
+        mode_schedule=[optimal_mode, later],
+    )
 
-    # 200 W of surplus: zero-grid would discharge 100 W to export 300 W.
-    assert coord._resolve_controller_mode("idle", -200.0) == "idle"
-    assert coord._resolve_controller_mode("idle", -500.0) == "zero_grid"
+    assert _offset_applies(coord, result, grid_w=grid_w) is applies
 
-
-def test_idle_hold_does_not_buy_for_an_import_offset(hass, monkeypatch):
-    """An import offset is not a surplus, so it starts no charge by itself."""
-    coord = _make_coordinator(hass)
+    # Switching to zero_grid mode does not inherit the hybrid verdict, and an
+    # idle step that is upgraded to capture surplus never uses the offset.
+    coord._control_mode = MODE_ZERO_GRID
+    coord._resolve_controller_mode("zero_grid", grid_w)
+    assert coord._zero_grid_offset_applies is True
     coord._control_mode = MODE_HYBRID
-    coord._power_consumption_sensors = ["sensor.c"]
-    monkeypatch.setattr(coord, "_zero_grid_offset_w", lambda: 300.0)
-
-    assert coord._resolve_controller_mode("idle", 0.0) == "idle"
-    assert coord._resolve_controller_mode("idle", -200.0) == "zero_grid"
+    coord._resolve_controller_mode("idle", -500.0)
+    assert coord._zero_grid_offset_applies is False

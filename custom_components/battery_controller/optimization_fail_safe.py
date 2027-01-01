@@ -219,10 +219,15 @@ class FailSafeControl(ModeResolution):
         rather than at each call site means a new caller cannot forget them.
 
         ``grid_is_live`` says that ``current_grid_w`` was measured, which is
-        what the grid connection cap needs to be enforced.
+        what the grid connection cap needs to be enforced. Without it there is
+        no offset either: the caller passes 0 W to hold the setpoint.
         """
         self.zero_grid_controller.config.deadband_w = self._hybrid_deadband_w()
-        self.zero_grid_controller.config.offset_w = self._zero_grid_offset_w()
+        self.zero_grid_controller.config.offset_w = (
+            self._zero_grid_offset_w()
+            if grid_is_live and self._zero_grid_offset_applies
+            else 0.0
+        )
         previous_target_w = self.zero_grid_controller.last_target_w
         action = self.zero_grid_controller.get_control_action(**kwargs)
         if grid_is_live:

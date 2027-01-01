@@ -278,6 +278,13 @@ class OptimizationState(DataUpdateCoordinator):
         # so a surplus appearing between optimizer runs isn't captured anyway.
         self._surplus_capture_blocked: bool = False
 
+        # Whether a hybrid zero_grid step may only store PV surplus, because the
+        # plan holds the battery or a trade with the grid was refused. Such a
+        # step regulates to 0 W: the offset would buy or sell regardless.
+        self._zero_grid_capture_only: bool = False
+        # The outcome for the current tick, set by _resolve_controller_mode.
+        self._zero_grid_offset_applies: bool = False
+
         # Diagnostic history ring buffers (not persisted across restarts).
         # optimizer_run_log: one entry per 15-min optimizer run (24 h @ 15 min = 96).
         # setpoint_log: one entry every time the real-time setpoint changes.

@@ -471,11 +471,23 @@ async def test_grid_dropout_holds_the_setpoint_with_an_offset(
     await h.run()
 
     controller = h.coord.zero_grid_controller
-    assert controller.config.offset_w == 200.0
-    # Same value as the offset: no error, so the setpoint does not move.
-    assert controller.get_control_action.call_args.kwargs["current_grid_w"] == 200.0
-    # The stand-in is not published as a measurement.
-    assert controller.get_control_action.return_value["current_grid_w"] == 0.0
+    assert controller.get_control_action.call_args.kwargs["mode"] == "zero_grid"
+    assert controller.get_control_action.call_args.kwargs["current_grid_w"] == 0.0
+    assert controller.config.offset_w == 0.0
+
+
+@pytest.mark.parametrize("lag", [0, 1])
+@pytest.mark.parametrize("offset_w", [100.0, -100.0])
+async def test_zero_grid_mode_settles_at_the_offset(rig, offset_w, lag):
+    """The meter ends at the offset, also when it lags a tick."""
+    r = rig(
+        control_mode=MODE_ZERO_GRID,
+        zero_grid_offset_w=offset_w,
+        zero_grid_deadband_w=0.0,
+    )
+    r.command("zero_grid", 0.0)
+    setpoint = await r.settle(house_w=1000, lag=lag, ticks=40)
+    assert 1000 + setpoint == pytest.approx(offset_w, abs=5)
 
 
 async def test_soc_limit_still_applies_without_a_grid_reading(rig):
