@@ -73,7 +73,7 @@ Suggestions for your own automations; the integration does not act on them.
 | Control Mode (select) | See [control modes](control-modes.md) |
 | Optimization Enabled (switch) | Pauses the optimizer. No planned charge or discharge is executed; zero-grid and manual control keep working |
 | PV Curtailed (switch) | Tells the optimizer that your PV inverter has shut down. See [the algorithm](algorithm.md#8-shadow-price) |
-| Degradation Cost per Cycle, Minimum Price Spread, Zero Grid Deadband, Manual Power Setpoint (number) | See [runtime tuning](configuration.md#runtime-tuning-number-entities) |
+| Degradation Cost per Cycle, Minimum Price Spread, Zero Grid Deadband, Zero Grid Offset, Manual Power Setpoint (number) | See [runtime tuning](configuration.md#runtime-tuning-number-entities) |
 
 ---
 

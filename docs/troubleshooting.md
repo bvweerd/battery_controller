@@ -49,6 +49,7 @@ control publishes 0 W without them.
 - **The correction is within the deadband.** The loop corrects half the error per tick and
   skips changes smaller than **Zero Grid Deadband** (50 W). A steady error below about twice
   the deadband is left alone. Lower the deadband to change that.
+- **A Zero Grid Offset is set.** The loop then regulates to that grid power instead of 0 W.
 - **Your automation or inverter ignores small setpoints.** The grid then does not change, a
   sensor that only reports changes goes quiet, and its reading counts as stale. The log shows
   `Grid power sensor stale; allowing one correction away from zero`. Raising the

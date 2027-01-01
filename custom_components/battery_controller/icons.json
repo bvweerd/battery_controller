@@ -24,7 +24,8 @@
       "max_soc_percent": { "default": "mdi:battery-high" },
       "degradation_cost": { "default": "mdi:currency-eur" },
       "min_price_spread": { "default": "mdi:swap-vertical" },
-      "zero_grid_deadband": { "default": "mdi:sine-wave" }
+      "zero_grid_deadband": { "default": "mdi:sine-wave" },
+      "zero_grid_offset": { "default": "mdi:plus-minus-variant" }
     },
     "select": {
       "control_mode": { "default": "mdi:tune-variant" }
