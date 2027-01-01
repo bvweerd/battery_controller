@@ -1299,6 +1299,7 @@ async def test_options_flow_missing_price_sensor_preserves_existing_options(
         "degradation_cost_per_cycle": 0.025,
         "min_price_spread": 0.08,
         "zero_grid_deadband_w": 50.0,
+        "zero_grid_offset_w": 50.0,
     }
     hass.config_entries.async_update_entry(v4_config_entry, options=original_options)
 

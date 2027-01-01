@@ -30,6 +30,7 @@ from custom_components.battery_controller.const import (
     CONF_MANUAL_POWER_SETPOINT_W,
     CONF_MIN_PRICE_SPREAD,
     CONF_ZERO_GRID_DEADBAND_W,
+    CONF_ZERO_GRID_OFFSET_W,
     DOMAIN,
 )
 from custom_components.battery_controller.coordinator import ForecastCoordinator
@@ -112,6 +113,7 @@ async def test_update_listener_no_reload_for_runtime_keys():
         CONF_DEGRADATION_COST_PER_CYCLE: 0.04,
         CONF_MIN_PRICE_SPREAD: 0.05,
         CONF_ZERO_GRID_DEADBAND_W: 50.0,
+        CONF_ZERO_GRID_OFFSET_W: 50.0,
         CONF_MANUAL_POWER_SETPOINT_W: 0.0,
         CONF_CONTROL_MODE: "hybrid",
     }

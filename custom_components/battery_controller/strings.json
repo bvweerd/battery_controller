@@ -440,6 +440,9 @@
       "zero_grid_deadband": {
         "name": "Zero Grid Deadband"
       },
+      "zero_grid_offset": {
+        "name": "Zero Grid Offset"
+      },
       "manual_power_setpoint": {
         "name": "Manual Power Setpoint"
       }

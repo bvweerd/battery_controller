@@ -281,6 +281,10 @@ doing. The meter alone also shows the battery's own action, and decisions based 
 themselves in (issue #174). A negative feed-in price keeps a fixed charge command because
 zero-grid would stall at 0 W once the PV inverter curtails.
 
+With a negative **Zero Grid Offset** (export), that much surplus is left for the grid, so a
+smaller surplus is not captured. A positive offset does not count as surplus. The offset only
+steers the real-time loop; the DP does not know it.
+
 **PV Curtailed switch.** For PV inverters that shut down at negative prices: the optimizer
 gets a PV forecast of zero, and zero-grid mode follows the schedule instead of the meter.
 Meant to be set by an automation that watches the inverter.

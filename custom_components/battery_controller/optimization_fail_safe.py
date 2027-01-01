@@ -211,17 +211,18 @@ class FailSafeControl(ModeResolution):
     def _control_action(
         self, *, grid_is_live: bool = False, **kwargs: Any
     ) -> dict[str, Any]:
-        """Ask the zero-grid controller for a setpoint, with the live deadband.
+        """Ask the zero-grid controller for a setpoint, with the live tuning.
 
         The only way the coordinator calls get_control_action. The number
-        entity writes the deadband option without a reload, and the
-        controller used to keep the value it was created with; syncing it here
-        rather than at each call site means a new caller cannot forget it.
+        entities write the deadband and offset without a reload, and the
+        controller used to keep the value it was created with; syncing them here
+        rather than at each call site means a new caller cannot forget them.
 
         ``grid_is_live`` says that ``current_grid_w`` was measured, which is
         what the grid connection cap needs to be enforced.
         """
         self.zero_grid_controller.config.deadband_w = self._hybrid_deadband_w()
+        self.zero_grid_controller.config.offset_w = self._zero_grid_offset_w()
         previous_target_w = self.zero_grid_controller.last_target_w
         action = self.zero_grid_controller.get_control_action(**kwargs)
         if grid_is_live:

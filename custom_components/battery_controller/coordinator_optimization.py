@@ -1451,8 +1451,9 @@ class OptimizationCoordinator(FailSafeControl):
         ):
             # The forecast estimate is good enough to pick a mode, not to
             # regulate on: the loop would integrate an error nobody measured.
-            # Zero error holds the setpoint until the outage lasts too long.
-            controller_grid_w = 0.0
+            # Zero error, so a reading equal to the offset, holds the setpoint
+            # until the outage lasts too long.
+            controller_grid_w = self._zero_grid_offset_w()
             if self._grid_missing_since is None:
                 self._grid_missing_since = dt_util.utcnow()
         stand_down_reason = self._stand_down_reason_for(controller_mode)
@@ -1468,6 +1469,9 @@ class OptimizationCoordinator(FailSafeControl):
             dp_schedule_w=controller_schedule_w,
             mode=controller_mode,
         )
+        if controller_grid_w != current_grid:
+            # The stand-in above is not a measurement; do not publish it as one.
+            control_action["current_grid_w"] = 0.0
 
         # Battery-controlled zero_grid: without our own real-time loop (no grid
         # power sensors, or zero-grid control switched off) a zero_grid step

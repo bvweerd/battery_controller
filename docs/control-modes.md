@@ -24,8 +24,11 @@ publishes 0 W.
 Each tick corrects half of the remaining error:
 
 ```
-target = last_target − 0.5 × grid_power
+target = last_target − 0.5 × (grid_power − offset)
 ```
+
+The **Zero Grid Offset** is 0 W by default. Set it to 50 W to aim for a small import, or to
+−50 W for a small export. It applies to the zero-grid steps of the hybrid modes too.
 
 A step in load is compensated to within 5 % after about 4 ticks (40 s by default). With a full
 correction, one tick of delay in the meter or inverter made the loop swing forever between 0

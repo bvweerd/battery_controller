@@ -216,7 +216,13 @@ the sensors do not cover.
 | Degradation Cost per Cycle | 0–1.00 EUR/cycle | 0.42 | Battery wear per full charge and discharge |
 | Minimum Price Spread | 0–0.50 EUR/kWh | 0.05 | Margin a cycle must earn **on top of** losses and wear |
 | Zero Grid Deadband | 0–500 W | 50 | Smaller setpoint changes are not sent |
+| Zero Grid Offset | −500 to 500 W | 0 | Grid power that zero-grid control regulates to; positive = import, negative = export |
 | Manual Power Setpoint | ± max power (W) | 0 | Used in `manual` mode; positive = discharge |
+
+The deadband applies around the offset: a steady error below about twice the deadband is left
+alone. To keep the house from exporting, set the offset to at least twice the deadband. Short
+exports after a sudden load change remain possible. The offset needs the real-time loop, so it
+does nothing without grid power sensors, and it does not change the plan.
 
 A trade is planned when the spread exceeds roughly
 `(2 × degradation per kWh + min_price_spread) / √RTE`. With both at zero, the battery trades

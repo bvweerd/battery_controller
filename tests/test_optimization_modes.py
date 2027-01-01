@@ -957,3 +957,26 @@ def test_solar_surplus_is_not_captured_for_the_storage_tax_credit(hass, solar_va
     coord = _make_coordinator(hass)
     captured = coord._should_capture_surplus(result.surplus_value_eur_kwh, 0.10, 1.0)
     assert captured is (solar_value is None)
+
+
+def test_idle_hold_does_not_discharge_for_an_export_offset(hass, monkeypatch):
+    """A surplus smaller than the export offset is nothing to capture."""
+    coord = _make_coordinator(hass)
+    coord._control_mode = MODE_HYBRID
+    coord._power_consumption_sensors = ["sensor.c"]
+    monkeypatch.setattr(coord, "_zero_grid_offset_w", lambda: -300.0)
+
+    # 200 W of surplus: zero-grid would discharge 100 W to export 300 W.
+    assert coord._resolve_controller_mode("idle", -200.0) == "idle"
+    assert coord._resolve_controller_mode("idle", -500.0) == "zero_grid"
+
+
+def test_idle_hold_does_not_buy_for_an_import_offset(hass, monkeypatch):
+    """An import offset is not a surplus, so it starts no charge by itself."""
+    coord = _make_coordinator(hass)
+    coord._control_mode = MODE_HYBRID
+    coord._power_consumption_sensors = ["sensor.c"]
+    monkeypatch.setattr(coord, "_zero_grid_offset_w", lambda: 300.0)
+
+    assert coord._resolve_controller_mode("idle", 0.0) == "idle"
+    assert coord._resolve_controller_mode("idle", -200.0) == "zero_grid"

@@ -24,6 +24,7 @@ from custom_components.battery_controller.const import (
     CONF_POWER_PRODUCTION_SENSORS,
     CONF_PRICE_SENSOR,
     CONF_ZERO_GRID_DEADBAND_W,
+    CONF_ZERO_GRID_OFFSET_W,
     MODE_FOLLOW_SCHEDULE,
     MODE_HYBRID,
     MODE_MANUAL,
@@ -1903,11 +1904,14 @@ async def test_model_extension_slices_weather_from_its_own_anchor(
     assert reference["wind_forecast"][0] == pytest.approx(0.1)
 
 
-def test_controller_deadband_follows_the_live_option(hass, monkeypatch):
-    """The number entity's deadband reaches the controller without a reload."""
+def test_controller_tuning_follows_the_live_options(hass, monkeypatch):
+    """The number entities' tuning reaches the controller without a reload."""
     coord = _make_coordinator(hass)
     live_entry = MagicMock()
-    live_entry.options = {CONF_ZERO_GRID_DEADBAND_W: 300.0}
+    live_entry.options = {
+        CONF_ZERO_GRID_DEADBAND_W: 300.0,
+        CONF_ZERO_GRID_OFFSET_W: 60.0,
+    }
     monkeypatch.setattr(hass.config_entries, "async_get_entry", lambda eid: live_entry)
 
     coord._control_action(
@@ -1919,6 +1923,7 @@ def test_controller_deadband_follows_the_live_option(hass, monkeypatch):
     )
 
     assert coord.zero_grid_controller.config.deadband_w == 300.0
+    assert coord.zero_grid_controller.config.offset_w == 60.0
 
 
 @pytest.mark.asyncio

@@ -33,12 +33,14 @@ from .const import (
     CONF_PV_DC_PEAK_POWER_KWP,
     CONF_ZERO_GRID_DEADBAND_W,
     CONF_ZERO_GRID_ENABLED,
+    CONF_ZERO_GRID_OFFSET_W,
     DEFAULT_CONTROL_MODE,
     DEFAULT_FIXED_FEED_IN_PRICE,
     DEFAULT_MANUAL_POWER_SETPOINT_W,
     DEFAULT_MAX_GRID_POWER_KW,
     DEFAULT_ZERO_GRID_DEADBAND_W,
     DEFAULT_ZERO_GRID_ENABLED,
+    DEFAULT_ZERO_GRID_OFFSET_W,
 )
 from .coordinator_forecast import ForecastCoordinator
 from .coordinator_weather import WeatherDataCoordinator
@@ -371,6 +373,10 @@ class OptimizationState(DataUpdateCoordinator):
         return self._live_option(
             CONF_ZERO_GRID_DEADBAND_W, DEFAULT_ZERO_GRID_DEADBAND_W
         )
+
+    def _zero_grid_offset_w(self) -> float:
+        """Return the grid power zero-grid regulates to, in W (positive = import)."""
+        return self._live_option(CONF_ZERO_GRID_OFFSET_W, DEFAULT_ZERO_GRID_OFFSET_W)
 
     @property
     def _realtime_control_enabled(self) -> bool:
