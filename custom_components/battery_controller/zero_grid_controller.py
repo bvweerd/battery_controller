@@ -28,6 +28,7 @@ class ZeroGridControllerConfig:
     """
 
     deadband_w: float = 50.0  # Hysteresis to prevent oscillation
+    offset_w: float = 0.0  # Grid power to regulate to (positive = import)
     response_time_s: float = 5.0  # Update interval
     # Integrator gain; must stay below 1. See ZERO_GRID_LOOP_GAIN in const.py
     # for why, and for the settling times behind this value.
@@ -117,7 +118,9 @@ class ZeroGridController:
         current_grid_w: float,
         current_soc_kwh: float,
     ) -> float:
-        """Pure zero-grid mode: compensate grid exchange fully.
+        """Pure zero-grid mode: regulate the grid exchange to the offset.
+
+        The offset is 0 W by default, which compensates the exchange fully.
 
         Args:
             current_grid_w: Current grid power in W (positive = import)
@@ -127,8 +130,8 @@ class ZeroGridController:
             Battery power setpoint in W
         """
         # Use previous target rather than actual battery power to avoid oscillation.
-        # Formula: target = last_target - gain x grid_error
-        # This converges on target = -(load - pv) = pv - load, but does not
+        # Formula: target = last_target - gain x (grid - offset)
+        # This converges on target = pv - load + offset, but does not
         # include the actual battery power reading (which would cancel itself
         # out each cycle via the grid meter).
         #
@@ -136,7 +139,8 @@ class ZeroGridController:
         # the meter already reflects the previous tick's setpoint, and one tick
         # of delay turns it into a permanent six-tick oscillation. See
         # ZERO_GRID_LOOP_GAIN.
-        target_battery_w = self._last_target_w - self.config.loop_gain * current_grid_w
+        grid_error_w = current_grid_w - self.config.offset_w
+        target_battery_w = self._last_target_w - self.config.loop_gain * grid_error_w
 
         # Apply battery limits (SoC-dependent: e.g. BMS absorption near full/empty)
         target_battery_w = clamp(
@@ -322,8 +326,10 @@ def create_zero_grid_controller(
     """
     from .const import (
         CONF_ZERO_GRID_DEADBAND_W,
+        CONF_ZERO_GRID_OFFSET_W,
         CONF_ZERO_GRID_RESPONSE_TIME_S,
         DEFAULT_ZERO_GRID_DEADBAND_W,
+        DEFAULT_ZERO_GRID_OFFSET_W,
         DEFAULT_ZERO_GRID_RESPONSE_TIME_S,
     )
 
@@ -331,6 +337,7 @@ def create_zero_grid_controller(
         deadband_w=float(
             config.get(CONF_ZERO_GRID_DEADBAND_W, DEFAULT_ZERO_GRID_DEADBAND_W)
         ),
+        offset_w=float(config.get(CONF_ZERO_GRID_OFFSET_W, DEFAULT_ZERO_GRID_OFFSET_W)),
         response_time_s=float(
             config.get(
                 CONF_ZERO_GRID_RESPONSE_TIME_S, DEFAULT_ZERO_GRID_RESPONSE_TIME_S

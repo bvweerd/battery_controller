@@ -487,3 +487,22 @@ def test_soc_limit_stop_is_not_held_by_the_deadband(battery_config):
     )
 
     assert action["target_power_w"] == 0.0
+
+
+@pytest.mark.parametrize("offset_w", [100.0, 0.0, -100.0])
+def test_zero_grid_settles_at_the_offset(battery_config, offset_w):
+    """The loop regulates the meter to the offset (positive = import)."""
+    controller = ZeroGridController(
+        ZeroGridControllerConfig(deadband_w=0.0, offset_w=offset_w), battery_config
+    )
+    load_w = 1000.0
+    for _ in range(30):
+        controller.get_control_action(
+            current_grid_w=load_w + controller.last_target_w,
+            current_soc_kwh=5.0,
+            current_battery_w=0.0,
+            dp_schedule_w=0.0,
+            mode="zero_grid",
+        )
+
+    assert load_w + controller.last_target_w == pytest.approx(offset_w, abs=1.0)

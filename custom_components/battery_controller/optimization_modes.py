@@ -180,6 +180,11 @@ class ModeResolution(CalibrationScoring):
             Controller mode string for ZeroGridController.
         """
         realtime_control = self._realtime_control_enabled
+        # The flag is only kept up to date by the hybrid modes, so zero_grid
+        # mode must not read what the last hybrid step left in it.
+        self._zero_grid_offset_applies = effective_mode == "zero_grid" and (
+            self._control_mode == MODE_ZERO_GRID or not self._zero_grid_capture_only
+        )
 
         if effective_mode == "zero_grid":
             return "zero_grid"
@@ -307,6 +312,9 @@ class ModeResolution(CalibrationScoring):
                         max(0.0, surplus_w) / 1000.0,
                     )
                 self._surplus_capture_blocked = capture_blocked
+                # With a discharge to come zero_grid only captures surplus, and
+                # when not even surplus is worth storing, grid power is not.
+                self._zero_grid_capture_only = has_upcoming_discharge or capture_blocked
                 if has_upcoming_discharge and not has_pv_surplus:
                     # Preserve capacity (discharge planned, no PV surplus)
                     effective_mode = ACTION_IDLE
@@ -387,6 +395,7 @@ class ModeResolution(CalibrationScoring):
                     effective_power = 0.0
                     self._last_hybrid_decision = effective_mode
                     self._surplus_capture_blocked = not capture
+                    self._zero_grid_capture_only = True
             elif result.optimal_mode == ACTION_CHARGING:
                 effective_mode, effective_power = self._resolve_charge_mode(
                     result,
@@ -503,6 +512,7 @@ class ModeResolution(CalibrationScoring):
             # dynamically match the actual surplus instead of fixed-rate
             # charging. Fixed charging may import from grid when clouds pass.
             self._last_hybrid_charge_decision = "zero_grid"
+            self._zero_grid_capture_only = False
             return "zero_grid", 0.0
 
         if self._should_charge_from_grid(
@@ -524,6 +534,7 @@ class ModeResolution(CalibrationScoring):
         # whatever surplus exists, and hold when there is none. The DP charges
         # later, when the sun (or a cheaper hour) delivers.
         self._grid_charge_vetoed = True
+        self._zero_grid_capture_only = True
         if self._last_hybrid_charge_decision == "zero_grid":
             surplus_present = surplus_w > -deadband_w
         else:

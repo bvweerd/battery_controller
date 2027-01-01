@@ -139,6 +139,7 @@ CONF_MANUAL_POWER_SETPOINT_W = "manual_power_setpoint_w"
 # Configuration keys - Zero grid control
 CONF_ZERO_GRID_ENABLED = "zero_grid_enabled"
 CONF_ZERO_GRID_DEADBAND_W = "zero_grid_deadband_w"
+CONF_ZERO_GRID_OFFSET_W = "zero_grid_offset_w"
 CONF_ZERO_GRID_RESPONSE_TIME_S = "zero_grid_response_time_s"
 
 # Configuration keys - Control mode (persisted)
@@ -155,6 +156,7 @@ ENTITY_MANAGED_OPTIONS = (
     CONF_DEGRADATION_COST_PER_CYCLE,
     CONF_MIN_PRICE_SPREAD,
     CONF_ZERO_GRID_DEADBAND_W,
+    CONF_ZERO_GRID_OFFSET_W,
     CONF_MANUAL_POWER_SETPOINT_W,
     CONF_CONTROL_MODE,
 )
@@ -227,6 +229,8 @@ DEFAULT_MANUAL_POWER_SETPOINT_W = 0.0
 # Default values - Zero grid control
 DEFAULT_ZERO_GRID_ENABLED = True
 DEFAULT_ZERO_GRID_DEADBAND_W = 50.0
+# Grid power the zero-grid loop regulates to (positive = import).
+DEFAULT_ZERO_GRID_OFFSET_W = 0.0
 DEFAULT_ZERO_GRID_RESPONSE_TIME_S = 10.0
 
 # Loop gain of the zero-grid integrator: target -= gain x grid_error.

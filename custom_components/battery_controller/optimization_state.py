@@ -33,12 +33,14 @@ from .const import (
     CONF_PV_DC_PEAK_POWER_KWP,
     CONF_ZERO_GRID_DEADBAND_W,
     CONF_ZERO_GRID_ENABLED,
+    CONF_ZERO_GRID_OFFSET_W,
     DEFAULT_CONTROL_MODE,
     DEFAULT_FIXED_FEED_IN_PRICE,
     DEFAULT_MANUAL_POWER_SETPOINT_W,
     DEFAULT_MAX_GRID_POWER_KW,
     DEFAULT_ZERO_GRID_DEADBAND_W,
     DEFAULT_ZERO_GRID_ENABLED,
+    DEFAULT_ZERO_GRID_OFFSET_W,
 )
 from .coordinator_forecast import ForecastCoordinator
 from .coordinator_weather import WeatherDataCoordinator
@@ -276,6 +278,13 @@ class OptimizationState(DataUpdateCoordinator):
         # so a surplus appearing between optimizer runs isn't captured anyway.
         self._surplus_capture_blocked: bool = False
 
+        # Whether a hybrid zero_grid step may only store PV surplus, because the
+        # plan holds the battery or a trade with the grid was refused. Such a
+        # step regulates to 0 W: the offset would buy or sell regardless.
+        self._zero_grid_capture_only: bool = False
+        # The outcome for the current tick, set by _resolve_controller_mode.
+        self._zero_grid_offset_applies: bool = False
+
         # Diagnostic history ring buffers (not persisted across restarts).
         # optimizer_run_log: one entry per 15-min optimizer run (24 h @ 15 min = 96).
         # setpoint_log: one entry every time the real-time setpoint changes.
@@ -371,6 +380,10 @@ class OptimizationState(DataUpdateCoordinator):
         return self._live_option(
             CONF_ZERO_GRID_DEADBAND_W, DEFAULT_ZERO_GRID_DEADBAND_W
         )
+
+    def _zero_grid_offset_w(self) -> float:
+        """Return the grid power zero-grid regulates to, in W (positive = import)."""
+        return self._live_option(CONF_ZERO_GRID_OFFSET_W, DEFAULT_ZERO_GRID_OFFSET_W)
 
     @property
     def _realtime_control_enabled(self) -> bool:
