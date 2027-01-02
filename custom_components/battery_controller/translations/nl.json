@@ -128,6 +128,10 @@
     "storage_tax_not_measurable": {
       "title": "Belastingcorrectie voor opslag staat uit: vermogenssensoren ontbreken",
       "description": "Er is een belastingcorrectie voor opslag ingesteld, maar de herkomst van de energie in de batterij is niet te volgen. De planning rekent zonder de correctie. Voeg een sensor voor afgenomen netvermogen toe in de opties en een vermogenssensor bij elke batterij, of zet de correctie op 0."
+    },
+    "battery_power_sign": {
+      "title": "Batterij-vermogenssensor lijkt het verkeerde teken te hebben",
+      "description": "**{sensor}** geeft al een tijd de omgekeerde richting aan van het batterij-setpoint. Met een verkeerd teken kan het setpoint gaan oscilleren, omdat het bij laden op zonne-overschot lijkt alsof het overschot weg is. Controleer of de sensor positief is terwijl de batterij laadt. Zo niet, zet dan **Teken van batterijvermogen omkeren** aan in de instellingen van deze batterij. Klopt het teken wel, controleer dan of de omvormer het setpoint volgt."
     }
   },
   "options": {
@@ -226,6 +230,7 @@
             "max_soc_percent": "Maximum SoC (%)",
             "battery_soc_sensor": "Batterij SoC sensor",
             "battery_power_sensor": "Batterij vermogen sensor (optioneel)",
+            "invert_battery_power": "Teken van batterijvermogen omkeren",
             "battery_energy_charged_sensor": "Accu geladen sensor (kWh, optioneel)",
             "battery_energy_discharged_sensor": "Accu ontladen sensor (kWh, optioneel)",
             "pv_dc_efficiency": "DC-koppelingsrendement (0–1, voor DC-gekoppelde PV op deze omvormer)",
@@ -241,7 +246,8 @@
             "min_soc_percent": "De optimizer ontlaadt niet onder dit niveau. Stel iets boven de harde limiet van de omvormer in als veiligheidsmarge.",
             "max_soc_percent": "De optimizer laadt niet boven dit niveau. Onder 100% blijven verlengt de levensduur van de batterij.",
             "battery_soc_sensor": "Sensor met de laadtoestand (0–100 %) of energie in kWh. Verplicht.",
-            "battery_power_sensor": "Sensor met het actuele batterijvermogen (W of kW). Positief = laden, negatief = ontladen (de omgekeerde tekenconventie van de vermogenssensoren die de integratie zelf aanmaakt, zoals Batterij-setpoint). Optioneel; verbetert de realtime detectie van laden/ontladen.",
+            "battery_power_sensor": "Sensor met het actuele batterijvermogen (W of kW). Positief = laden, negatief = ontladen (de omgekeerde tekenconventie van de vermogenssensoren die de integratie zelf aanmaakt, zoals Batterij-setpoint). Is het andersom, zet dan de optie aan om het teken om te keren. Optioneel; verbetert de realtime detectie van laden/ontladen.",
+            "invert_battery_power": "Zet dit aan als de batterij-vermogenssensor positief is terwijl de batterij ontlaadt. De setpoints van de integratie veranderen hierdoor niet.",
             "battery_energy_charged_sensor": "Cumulatieve kWh geladen in deze batterij. Gebruikt om het bruto huishoudverbruik te reconstrueren wanneer de verbruikssensor netafname meet, omdat laden van het net via de meter loopt en anders als huishoudverbruik zou worden geleerd. Rapporteert één omvormer één teller voor meerdere packs, stel die dan bij één ervan in.",
             "battery_energy_discharged_sensor": "Cumulatieve kWh ontladen uit deze batterij. Voor dezelfde reconstructie weer opgeteld, omdat ontladen netafname vervangt en anders het verbruik dat het dekte zou verbergen.",
             "pv_dc_efficiency": "Rendement van de PV-panelen naar de DC-bus van de omvormer (meestal 0,97, alleen MPPT-conversieverlies). Alleen relevant als er DC-gekoppelde PV-strings zijn ingesteld.",
@@ -265,6 +271,7 @@
             "max_soc_percent": "Maximum SoC (%)",
             "battery_soc_sensor": "Batterij SoC sensor",
             "battery_power_sensor": "Batterij vermogen sensor (optioneel)",
+            "invert_battery_power": "Teken van batterijvermogen omkeren",
             "battery_energy_charged_sensor": "Accu geladen sensor (kWh, optioneel)",
             "battery_energy_discharged_sensor": "Accu ontladen sensor (kWh, optioneel)",
             "pv_dc_efficiency": "DC-koppelingsrendement (0–1)",
@@ -280,7 +287,8 @@
             "min_soc_percent": "De optimizer ontlaadt niet onder dit niveau. Stel iets boven de harde limiet van de omvormer in als veiligheidsmarge.",
             "max_soc_percent": "De optimizer laadt niet boven dit niveau. Onder 100% blijven verlengt de levensduur van de batterij.",
             "battery_soc_sensor": "Sensor met de laadtoestand (0–100 %) of energie in kWh. Verplicht.",
-            "battery_power_sensor": "Sensor met het actuele batterijvermogen (W of kW). Positief = laden, negatief = ontladen (de omgekeerde tekenconventie van de vermogenssensoren die de integratie zelf aanmaakt, zoals Batterij-setpoint). Optioneel; verbetert de realtime detectie van laden/ontladen.",
+            "battery_power_sensor": "Sensor met het actuele batterijvermogen (W of kW). Positief = laden, negatief = ontladen (de omgekeerde tekenconventie van de vermogenssensoren die de integratie zelf aanmaakt, zoals Batterij-setpoint). Is het andersom, zet dan de optie aan om het teken om te keren. Optioneel; verbetert de realtime detectie van laden/ontladen.",
+            "invert_battery_power": "Zet dit aan als de batterij-vermogenssensor positief is terwijl de batterij ontlaadt. De setpoints van de integratie veranderen hierdoor niet.",
             "battery_energy_charged_sensor": "Cumulatieve kWh geladen in deze batterij. Gebruikt om het bruto huishoudverbruik te reconstrueren wanneer de verbruikssensor netafname meet, omdat laden van het net via de meter loopt en anders als huishoudverbruik zou worden geleerd. Rapporteert één omvormer één teller voor meerdere packs, stel die dan bij één ervan in.",
             "battery_energy_discharged_sensor": "Cumulatieve kWh ontladen uit deze batterij. Voor dezelfde reconstructie weer opgeteld, omdat ontladen netafname vervangt en anders het verbruik dat het dekte zou verbergen.",
             "pv_dc_efficiency": "Rendement van de PV-panelen naar de DC-bus van de omvormer (meestal 0,97, alleen MPPT-conversieverlies). Alleen relevant als er DC-gekoppelde PV-strings zijn ingesteld.",

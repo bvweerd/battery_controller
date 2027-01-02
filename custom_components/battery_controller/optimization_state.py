@@ -17,6 +17,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .battery_dispatch import BatteryDispatcher
 from .battery_model import BatteryConfig, BatteryState, aggregate_battery_configs
+from .battery_power_sign import PowerSignMonitor
 from .const import (
     ACTION_CHARGING,
     ACTION_IDLE,
@@ -133,6 +134,10 @@ class OptimizationState(DataUpdateCoordinator):
             for _, data in self._battery_subentries
             if data.get(CONF_BATTERY_SOC_SENSOR)
         ]
+
+        self._power_sign_monitor = PowerSignMonitor(
+            hass, str(config.get("entry_id", "unknown"))
+        )
 
         # Fail-safe state, see _stand_down_reason_for.
         # End of the step now being executed; None until the first run.

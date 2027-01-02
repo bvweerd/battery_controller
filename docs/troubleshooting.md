@@ -104,7 +104,12 @@ grid counts as consumption.
 
 ## The mode oscillates between idle, charging and zero_grid
 
-Raise the **Zero Grid Deadband**, and check whether the grid power sensor is noisy.
+First check the sign of the [battery power sensor](inverter-control.md#sign-conventions). It must be
+positive while the battery charges. With the wrong sign a solar charge drops to 0 W and starts again
+on every tick. Turn on **Invert battery power sign** for that battery.
+
+If the sign is right, raise the **Zero Grid Deadband**, and check whether the grid power sensor is
+noisy.
 
 ## Optimization takes a long time
 

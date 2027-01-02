@@ -19,6 +19,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .battery_power_sign import battery_power_sign
 from .const import (
     CONF_BATTERY_POWER_SENSOR,
     CONF_STORAGE_TAX_CREDIT,
@@ -151,7 +152,8 @@ class GridShareTracker:
                 return None
             unit = state.attributes.get("unit_of_measurement", UnitOfPower.WATT)
             # Like the battery state: any other unit is read as kW.
-            total_w += value if unit == UnitOfPower.WATT else value * 1000
+            value_w = value if unit == UnitOfPower.WATT else value * 1000
+            total_w += value_w * battery_power_sign(data)
         return total_w
 
     def _measured_kwh(self) -> float | None:

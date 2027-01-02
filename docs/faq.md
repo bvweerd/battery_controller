@@ -103,7 +103,7 @@ No, it only does arithmetic. The optimizer is the slow part, at up to a few seco
 ### The setpoint is positive while the battery discharges
 
 Positive **is** discharge for every sensor the integration creates. The battery power sensor
-you configure uses the opposite sign. See
+you configure uses the opposite sign, unless you invert it in the battery settings. See
 [sign conventions](inverter-control.md#sign-conventions).
 
 ### Can I use several inverters or batteries?

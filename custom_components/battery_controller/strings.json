@@ -128,6 +128,10 @@
     "storage_tax_not_measurable": {
       "title": "Storage tax credit is off: power sensors missing",
       "description": "A storage tax credit is set, but the origin of the energy in the battery cannot be followed. Plans are made without the credit. Add a grid import power sensor in the options and a power sensor to every battery, or set the credit to 0."
+    },
+    "battery_power_sign": {
+      "title": "Battery power sensor seems to have the wrong sign",
+      "description": "**{sensor}** has kept reporting the opposite direction of the battery setpoint. With a wrong sign the setpoint can oscillate, because charging on solar surplus looks like the surplus is gone. Check whether the sensor is positive while the battery charges. If it is not, turn on **Invert battery power sign** in the settings of this battery. If the sign is right, check whether the inverter follows the setpoint."
     }
   },
   "options": {
@@ -226,6 +230,7 @@
             "max_soc_percent": "Maximum SoC (%)",
             "battery_soc_sensor": "Battery SoC sensor",
             "battery_power_sensor": "Battery power sensor (optional)",
+            "invert_battery_power": "Invert battery power sign",
             "battery_energy_charged_sensor": "Battery charged sensor (kWh, optional)",
             "battery_energy_discharged_sensor": "Battery discharged sensor (kWh, optional)",
             "pv_dc_efficiency": "DC coupling efficiency (0–1, for DC-coupled PV on this inverter)",
@@ -241,7 +246,8 @@
             "min_soc_percent": "Optimizer will not discharge below this level. Set slightly above the inverter's hard limit for a safety margin.",
             "max_soc_percent": "Optimizer will not charge above this level. Keeping below 100% extends battery life.",
             "battery_soc_sensor": "Sensor reporting state of charge (0–100 %) or energy in kWh. Required.",
-            "battery_power_sensor": "Sensor reporting instantaneous battery power (W or kW). Positive = charging, negative = discharging (this is the opposite sign convention from the power sensors the integration creates, e.g. Battery Setpoint). Optional; improves real-time charge/discharge mode detection.",
+            "battery_power_sensor": "Sensor reporting instantaneous battery power (W or kW). Positive = charging, negative = discharging (this is the opposite sign convention from the power sensors the integration creates, e.g. Battery Setpoint). If it is the other way around, turn on the option to invert the sign. Optional; improves real-time charge/discharge mode detection.",
+            "invert_battery_power": "Turn this on when the battery power sensor is positive while the battery discharges. The setpoints of the integration do not change.",
             "battery_energy_charged_sensor": "Cumulative kWh charged into this battery. Used to reconstruct gross household load when the consumption sensor measures grid import, because charging from the grid passes the meter and would otherwise be learned as household consumption. If one inverter reports a single counter for several packs, set it on one of them.",
             "battery_energy_discharged_sensor": "Cumulative kWh discharged from this battery. Added back for the same reconstruction, because discharging displaces grid import and would otherwise hide the load it served.",
             "pv_dc_efficiency": "Efficiency from PV panels to the inverter's DC bus (typically 0.97 for MPPT conversion losses only). Only relevant when DC-coupled PV arrays are configured.",
@@ -265,6 +271,7 @@
             "max_soc_percent": "Maximum SoC (%)",
             "battery_soc_sensor": "Battery SoC sensor",
             "battery_power_sensor": "Battery power sensor (optional)",
+            "invert_battery_power": "Invert battery power sign",
             "battery_energy_charged_sensor": "Battery charged sensor (kWh, optional)",
             "battery_energy_discharged_sensor": "Battery discharged sensor (kWh, optional)",
             "pv_dc_efficiency": "DC coupling efficiency (0–1)",
@@ -280,7 +287,8 @@
             "min_soc_percent": "Optimizer will not discharge below this level. Set slightly above the inverter's hard limit for a safety margin.",
             "max_soc_percent": "Optimizer will not charge above this level. Keeping below 100% extends battery life.",
             "battery_soc_sensor": "Sensor reporting state of charge (0–100 %) or energy in kWh. Required.",
-            "battery_power_sensor": "Sensor reporting instantaneous battery power (W or kW). Positive = charging, negative = discharging (this is the opposite sign convention from the power sensors the integration creates, e.g. Battery Setpoint). Optional; improves real-time charge/discharge mode detection.",
+            "battery_power_sensor": "Sensor reporting instantaneous battery power (W or kW). Positive = charging, negative = discharging (this is the opposite sign convention from the power sensors the integration creates, e.g. Battery Setpoint). If it is the other way around, turn on the option to invert the sign. Optional; improves real-time charge/discharge mode detection.",
+            "invert_battery_power": "Turn this on when the battery power sensor is positive while the battery discharges. The setpoints of the integration do not change.",
             "battery_energy_charged_sensor": "Cumulative kWh charged into this battery. Used to reconstruct gross household load when the consumption sensor measures grid import, because charging from the grid passes the meter and would otherwise be learned as household consumption. If one inverter reports a single counter for several packs, set it on one of them.",
             "battery_energy_discharged_sensor": "Cumulative kWh discharged from this battery. Added back for the same reconstruction, because discharging displaces grid import and would otherwise hide the load it served.",
             "pv_dc_efficiency": "Efficiency from PV panels to the inverter's DC bus (typically 0.97 for MPPT conversion losses only). Only relevant when DC-coupled PV arrays are configured.",
