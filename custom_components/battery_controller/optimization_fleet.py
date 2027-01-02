@@ -18,6 +18,7 @@ from .const import (
     BATTERY_MODE_THRESHOLD_W,
     CONF_BATTERY_POWER_SENSOR,
     CONF_BATTERY_SOC_SENSOR,
+    NOWCAST_MAX_AGE_S,
     SOC_MAX_AGE_S,
     STALE_SENSOR_MIN_LIMIT_S,
     STALE_SENSOR_MULTIPLIER,
@@ -163,6 +164,49 @@ class FleetReadings(OptimizationState):
                     return None
                 total_w += sign * value
         return total_w
+
+    def _measured_net_load_kw(self) -> float | None:
+        """Consumption minus PV of the house in kW, None if any part is unknown.
+
+        Not with DC-coupled PV: whether the battery sensor includes it differs
+        per inverter.
+        """
+        grid_w = self._get_realtime_grid_w()
+        if grid_w is None or self.battery_config.pv_dc_coupled:
+            return None
+        grid_ids = {*self._power_consumption_sensors, *self._power_production_sensors}
+        # One meter may rightly be silent (no export all night), not all of them.
+        if all(self._is_silent(sensor_id) for sensor_id in grid_ids):
+            return None
+        # Batteries can share the sensor of one inverter: count it once.
+        battery_signs: dict[str, int] = {}
+        for _, data in self._battery_subentries:
+            if not (sensor_id := data.get(CONF_BATTERY_POWER_SENSOR)):
+                return None
+            battery_signs[sensor_id] = battery_power_sign(data)
+        battery_w = 0.0
+        for sensor_id, sign in battery_signs.items():
+            value_w = self._read_power_sensor_w(sensor_id)
+            if value_w is None:
+                return None
+            battery_w += value_w * sign
+        # Zero can last for hours, any other power varies: this one hangs.
+        if any(
+            self._is_silent(sensor_id)
+            and abs(self._read_power_sensor_w(sensor_id) or 0.0)
+            > BATTERY_MODE_THRESHOLD_W
+            for sensor_id in {*grid_ids, *battery_signs}
+        ):
+            return None
+        return (grid_w - battery_w) / 1000
+
+    def _is_silent(self, sensor_id: str) -> bool:
+        """Whether a power sensor has not reported for NOWCAST_MAX_AGE_S."""
+        state = usable_state(self.hass, sensor_id)
+        if state is None:
+            return True
+        reported = state.last_reported or state.last_updated
+        return bool((dt_util.utcnow() - reported).total_seconds() > NOWCAST_MAX_AGE_S)
 
     def _read_power_sensor_w(self, sensor_id: str) -> float | None:
         """Read one power sensor and convert its value to W.

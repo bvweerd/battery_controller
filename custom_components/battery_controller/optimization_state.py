@@ -46,6 +46,7 @@ from .const import (
 from .coordinator_forecast import ForecastCoordinator
 from .coordinator_weather import WeatherDataCoordinator
 from .forecast_models import PriceForecastModel
+from .net_load_nowcast import NetLoadNowcast
 from .optimizer import OptimizationResult
 from .zero_grid_controller import create_zero_grid_controller
 
@@ -135,6 +136,8 @@ class OptimizationState(DataUpdateCoordinator):
             if data.get(CONF_BATTERY_SOC_SENSOR)
         ]
 
+        self._net_load_nowcast = NetLoadNowcast()
+        self._unsub_nowcast: Any | None = None
         self._power_sign_monitor = PowerSignMonitor(
             hass, str(config.get("entry_id", "unknown"))
         )
