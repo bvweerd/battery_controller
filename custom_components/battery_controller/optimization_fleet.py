@@ -10,6 +10,7 @@ from typing import Any
 from homeassistant.util import dt as dt_util
 
 from .battery_model import BatteryConfig, BatteryState, aggregate_battery_configs
+from .battery_power_sign import battery_power_sign
 from .const import (
     ACTION_CHARGING,
     ACTION_DISCHARGING,
@@ -241,6 +242,7 @@ class FleetReadings(OptimizationState):
                     power_kw = power_value  # Already kW
                 else:
                     self._warn_unit_once(power_sensor, unit, "treating value as kW")
+            power_kw *= battery_power_sign(subentry_data)
 
         # Use the previous run's setpoint for mode classification instead of
         # the power sensor value: the sensor may briefly read 0 between samples,
@@ -252,6 +254,25 @@ class FleetReadings(OptimizationState):
             power_kw=power_kw,
             mode=_mode_from_power_kw(setpoint_kw),
         )
+
+    def _check_power_signs(self) -> None:
+        """Compare each battery's power with the setpoint it is executing.
+
+        Call this after reading the battery state and before publishing a new
+        setpoint: the published one has then been in force for a full tick.
+        """
+        setpoints = (self.data or {}).get("battery_setpoints") or {}
+        now = dt_util.utcnow()
+        for sid, data in self._battery_subentries:
+            state = self._per_battery_states.get(sid)
+            if (
+                state is not None
+                and sid in setpoints
+                and usable_state(self.hass, data.get(CONF_BATTERY_POWER_SENSOR))
+            ):
+                self._power_sign_monitor.check(
+                    sid, data, setpoints[sid], state.power_kw, now
+                )
 
     def get_current_battery_state(self) -> BatteryState:
         """Get combined battery state from all battery subentries.

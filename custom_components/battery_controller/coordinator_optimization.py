@@ -465,6 +465,7 @@ class OptimizationCoordinator(FailSafeControl):
 
         # Read current battery state
         battery_state = self.get_current_battery_state()
+        self._check_power_signs()
 
         # Re-derive effective mode from the current control mode so that a
         # mode switch (e.g. hybrid → follow_schedule) takes effect in the
@@ -717,6 +718,7 @@ class OptimizationCoordinator(FailSafeControl):
             if unsub:
                 unsub()
                 setattr(self, attr, None)
+        self._power_sign_monitor.clear()
         await self.grid_share_tracker.async_stop()
         await super().async_shutdown()
 
@@ -1247,6 +1249,7 @@ class OptimizationCoordinator(FailSafeControl):
 
         # Get current battery state
         battery_state = self.get_current_battery_state()
+        self._check_power_signs()
 
         # Cumulative throughput counters, read once: they close the previous
         # planned step and open the new one at the same instant.

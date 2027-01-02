@@ -1,0 +1,105 @@
+"""The sign of the battery power sensors the user configures.
+
+Positive is charging inside the integration, but many inverters report the
+opposite. Every hybrid decision calculates the surplus as ``battery - grid``, so
+a wrong sign makes the surplus look gone as soon as the battery charges on it:
+the charge stops, the surplus is back, and the setpoint oscillates.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
+
+from .const import (
+    CONF_BATTERY_POWER_SENSOR,
+    CONF_INVERT_BATTERY_POWER,
+    DOMAIN,
+    POWER_SIGN_MIN_DURATION_S,
+    POWER_SIGN_MIN_POWER_KW,
+    POWER_SIGN_MIN_SAMPLES,
+)
+
+ISSUE_POWER_SIGN = "battery_power_sign"
+
+
+def battery_power_sign(subentry_data: Mapping[str, Any]) -> int:
+    """Return the factor that makes the configured sensor positive for charging."""
+    return -1 if subentry_data.get(CONF_INVERT_BATTERY_POWER) else 1
+
+
+@dataclass
+class _Evidence:
+    since: datetime
+    samples: int = 0
+
+
+class PowerSignMonitor:
+    """Reports a battery that keeps moving against its setpoint.
+
+    The sign is never corrected automatically: a wrong guess would disturb the
+    control of a real battery. An inverter takes a while to reverse, so only a
+    contradiction that lasts counts, and one sample that agrees clears it.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        """Start without evidence for any battery."""
+        self._hass = hass
+        self._entry_id = entry_id
+        self._evidence: dict[str, _Evidence] = {}
+        self._reported: set[str] = set()
+
+    @callback
+    def check(
+        self,
+        subentry_id: str,
+        subentry_data: Mapping[str, Any],
+        setpoint_kw: float,
+        power_kw: float,
+        now: datetime,
+    ) -> None:
+        """Compare the measured power with the setpoint (positive = charge)."""
+        if min(abs(setpoint_kw), abs(power_kw)) < POWER_SIGN_MIN_POWER_KW:
+            return  # says nothing about the direction
+        if (setpoint_kw > 0) == (power_kw > 0):
+            self._evidence.pop(subentry_id, None)
+            if subentry_id in self._reported:
+                self._reported.discard(subentry_id)
+                ir.async_delete_issue(self._hass, DOMAIN, self._issue_id(subentry_id))
+            return
+        evidence = self._evidence.setdefault(subentry_id, _Evidence(now))
+        evidence.samples += 1
+        if (
+            subentry_id in self._reported
+            or evidence.samples < POWER_SIGN_MIN_SAMPLES
+            or now - evidence.since < timedelta(seconds=POWER_SIGN_MIN_DURATION_S)
+        ):
+            return
+        self._reported.add(subentry_id)
+        ir.async_create_issue(
+            self._hass,
+            DOMAIN,
+            self._issue_id(subentry_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_POWER_SIGN,
+            translation_placeholders={
+                "sensor": str(subentry_data.get(CONF_BATTERY_POWER_SENSOR))
+            },
+        )
+
+    @callback
+    def clear(self) -> None:
+        """Withdraw the reports; a reload starts with a clean slate."""
+        for subentry_id in self._reported:
+            ir.async_delete_issue(self._hass, DOMAIN, self._issue_id(subentry_id))
+        self._reported.clear()
+        self._evidence.clear()
+
+    def _issue_id(self, subentry_id: str) -> str:
+        return f"{ISSUE_POWER_SIGN}_{self._entry_id}_{subentry_id}"

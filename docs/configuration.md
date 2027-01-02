@@ -148,6 +148,7 @@ integration estimates what you received; this one only uses the amount to plan.
 | Maximum SoC (%) | 90 | 50–100 | |
 | Battery SoC sensor | | | % or kWh, **required** |
 | Battery power sensor | | | W or kW, **positive = charging** ([sign conventions](inverter-control.md#sign-conventions)). Optional, but [needed for good Hybrid decisions](control-modes.md#hybrid-recommended) |
+| Invert battery power sign | off | | For a battery power sensor that is positive while discharging |
 | Battery charged / discharged sensor | | | kWh counters, for the [household load](#household-load) |
 | DC coupling efficiency | 0.97 | 0.01–1.0 | For DC-coupled PV on this inverter |
 | High-SoC threshold (%) and derated charge power (kW) | | 50–100, 0–1000 | See below |

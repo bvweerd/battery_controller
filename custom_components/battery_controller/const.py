@@ -100,6 +100,8 @@ CONF_PRICE_SENSOR = "price_sensor"
 CONF_FEED_IN_PRICE_SENSOR = "feed_in_price_sensor"
 CONF_BATTERY_SOC_SENSOR = "battery_soc_sensor"
 CONF_BATTERY_POWER_SENSOR = "battery_power_sensor"
+# For a power sensor that is positive while the battery discharges.
+CONF_INVERT_BATTERY_POWER = "invert_battery_power"
 # kWh total-energy counters per battery subentry. Grid charging passes the grid
 # meter, so without these it is reconstructed as household load. Where one
 # inverter reports a single counter for several packs, set it on one of them:
@@ -345,6 +347,12 @@ STALE_SENSOR_MULTIPLIER = (
 # reading as stale. Sixty seconds still catches a sensor that has genuinely
 # stopped, well inside the 15-minute optimizer cycle.
 STALE_SENSOR_MIN_LIMIT_S = 60.0
+# A battery power sensor that contradicts the setpoint this often, for this long,
+# probably has the wrong sign. Long enough for a slow inverter to reverse.
+POWER_SIGN_MIN_SAMPLES = 5
+POWER_SIGN_MIN_DURATION_S = 300.0
+# Below this power a reading may be standby use or noise.
+POWER_SIGN_MIN_POWER_KW = 0.05
 # How much the summed grid reading must move between two real-time ticks to
 # count as proof that the sensors behind it are alive, in W. Small enough to
 # catch any real household change, large enough to ignore float noise.

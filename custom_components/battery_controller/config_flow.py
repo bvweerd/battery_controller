@@ -31,6 +31,7 @@ from .const import (
     CONF_GROSS_LOAD_SENSORS,
     CONF_HIGH_SOC_CHARGE_THRESHOLD_PCT,
     CONF_HIGH_SOC_MAX_CHARGE_KW,
+    CONF_INVERT_BATTERY_POWER,
     CONF_LOW_SOC_DISCHARGE_THRESHOLD_PCT,
     CONF_LOW_SOC_MAX_DISCHARGE_KW,
     CONF_MAX_CHARGE_POWER_KW,
@@ -155,6 +156,10 @@ def _build_battery_subentry_schema(
                 description={"suggested_value": d.get(CONF_BATTERY_POWER_SENSOR)},
             ): selector({"entity": {"domain": "sensor", "device_class": "power"}}),
             vol.Optional(
+                CONF_INVERT_BATTERY_POWER,
+                default=d.get(CONF_INVERT_BATTERY_POWER, False),
+            ): bool,
+            vol.Optional(
                 CONF_BATTERY_ENERGY_CHARGED_SENSOR,
                 description={
                     "suggested_value": d.get(CONF_BATTERY_ENERGY_CHARGED_SENSOR)
@@ -257,6 +262,9 @@ def _validate_battery_subentry(user_input: dict[str, Any]) -> dict[str, Any]:
     ):
         if validated.get(optional_sensor):
             result[optional_sensor] = validated[optional_sensor]
+    # Only stored when on, so existing batteries keep the same data.
+    if validated.get(CONF_INVERT_BATTERY_POWER):
+        result[CONF_INVERT_BATTERY_POWER] = True
     # SoC-dependent derating: only store when explicitly provided
     for key in (
         CONF_HIGH_SOC_CHARGE_THRESHOLD_PCT,

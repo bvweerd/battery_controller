@@ -33,18 +33,12 @@ The input and output conventions are **opposite**:
 | Sensors **created by** the integration (Battery Setpoint, Total Battery Power, Optimal Power) | discharge | charge |
 | The battery power sensor **you configure** | charge | discharge |
 
-If your battery power sensor is positive for discharge, invert it first:
+If your battery power sensor is positive for discharge, turn on **Invert battery power sign** in
+the settings of that battery. Do not also invert it in a template sensor.
 
-```yaml
-template:
-  - sensor:
-      - name: "Battery Power (inverted for Battery Controller)"
-        unit_of_measurement: "W"
-        device_class: power
-        state_class: measurement
-        state: "{{ 0 - (states('sensor.my_inverter_battery_power') | float(0)) }}"
-        availability: "{{ has_value('sensor.my_inverter_battery_power') }}"
-```
+With the wrong sign the setpoint can [oscillate](troubleshooting.md#the-mode-oscillates-between-idle-charging-and-zero_grid).
+The integration raises a repair issue when a battery keeps moving against its setpoint for five
+minutes. It never changes the sign by itself.
 
 !!! tip "How to check you got it right"
     Select `manual` mode and set **Manual Power Setpoint** to −500 W. The battery should
