@@ -74,6 +74,8 @@ class OptimizationRunHarness:
         # Leave compute_step_durations_hours alone when a test is about
         # the real step windows (a shortened first step, for instance).
         self.real_step_durations = False
+        # Keep the coordinator's own zero-grid controller instead of a mock.
+        self.real_zero_grid_controller = False
 
         self.result: OptimizationResult | None = None
         self.control_action: dict[str, Any] | None = None
@@ -186,11 +188,12 @@ class OptimizationRunHarness:
         live_entry.options = self.entry_options
         mp.setattr(self.hass.config_entries, "async_get_entry", lambda eid: live_entry)
 
-        coord.zero_grid_controller = MagicMock()
-        coord.zero_grid_controller.config.response_time_s = 10.0
-        coord.zero_grid_controller.get_control_action = MagicMock(
-            return_value=self._control_action()
-        )
+        if not self.real_zero_grid_controller:
+            coord.zero_grid_controller = MagicMock()
+            coord.zero_grid_controller.config.response_time_s = 10.0
+            coord.zero_grid_controller.get_control_action = MagicMock(
+                return_value=self._control_action()
+            )
 
         result = self._result()
 

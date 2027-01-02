@@ -208,8 +208,28 @@ class FailSafeControl(ModeResolution):
             action["action_mode"] = ACTION_IDLE
         self.zero_grid_controller.reset_setpoint(limited_w)
 
+    @property
+    def _realtime_loop_corrects(self) -> bool:
+        """Whether the real-time loop is keeping the zero_grid setpoint right.
+
+        Every correction takes half of the error off. An optimizer run next to a
+        real-time tick would take the other half off the same reading, before the
+        battery and the meter show the first correction. So while the loop runs,
+        it is the only one that corrects. A loop that missed a tick, or that has
+        not corrected yet, leaves the correction to the run.
+        """
+        if self._zero_grid_corrected_at is None:
+            return False
+        age = dt_util.utcnow() - self._zero_grid_corrected_at
+        limit_s = 1.5 * self.zero_grid_controller.config.response_time_s
+        return timedelta(0) <= age < timedelta(seconds=limit_s)
+
     def _control_action(
-        self, *, grid_is_live: bool = False, **kwargs: Any
+        self,
+        *,
+        grid_is_live: bool = False,
+        hold_zero_grid: bool = False,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         """Ask the zero-grid controller for a setpoint, with the live tuning.
 
@@ -221,6 +241,9 @@ class FailSafeControl(ModeResolution):
         ``grid_is_live`` says that ``current_grid_w`` was measured, which is
         what the grid connection cap needs to be enforced. Without it there is
         no offset either: the caller passes 0 W to hold the setpoint.
+
+        ``hold_zero_grid`` keeps a zero_grid setpoint as it is. The SoC limits
+        and the grid connection cap still apply.
         """
         self.zero_grid_controller.config.deadband_w = self._hybrid_deadband_w()
         self.zero_grid_controller.config.offset_w = (
@@ -229,7 +252,15 @@ class FailSafeControl(ModeResolution):
             else 0.0
         )
         previous_target_w = self.zero_grid_controller.last_target_w
-        action = self.zero_grid_controller.get_control_action(**kwargs)
+        if hold_zero_grid and kwargs["mode"] == "zero_grid":
+            # Exactly on target: no error to correct.
+            on_target_w = self.zero_grid_controller.config.offset_w
+            action = self.zero_grid_controller.get_control_action(
+                **{**kwargs, "current_grid_w": on_target_w}
+            )
+            action["current_grid_w"] = kwargs["current_grid_w"]
+        else:
+            action = self.zero_grid_controller.get_control_action(**kwargs)
         if grid_is_live:
             self._limit_to_grid_connection(
                 action, kwargs["current_grid_w"], previous_target_w

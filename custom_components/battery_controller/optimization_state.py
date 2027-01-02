@@ -255,6 +255,10 @@ class OptimizationState(DataUpdateCoordinator):
         # again. See the stale-sensor handling in _handle_realtime_update.
         self._stale_escape_used: bool = False
 
+        # When the real-time loop last corrected the zero_grid setpoint. See
+        # _realtime_loop_corrects.
+        self._zero_grid_corrected_at: datetime | None = None
+
         # Whether the hybrid charge arbitration refused grid import for the
         # planned charge (the DP planned a charge whose price the shadow price
         # does not justify — a planned PV charge the sun did not deliver). Set
