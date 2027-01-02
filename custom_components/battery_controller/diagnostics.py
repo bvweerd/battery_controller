@@ -213,6 +213,7 @@ async def async_get_config_entry_diagnostics(
             "current_feed_in_price": data.get("current_feed_in_price"),
             "price_forecast_source": data.get("price_forecast_source"),
             "shadow_price_eur_kwh": data.get("shadow_price_eur_kwh"),
+            "net_load_error_kw": data.get("net_load_error_kw"),
             "raw_total_cost": data.get("raw_total_cost"),
             "raw_savings": data.get("raw_savings"),
             # Sell above lambda / sqrt(RTE), buy below lambda * sqrt(RTE): both

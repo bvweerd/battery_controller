@@ -359,6 +359,23 @@ POWER_SIGN_MIN_POWER_KW = 0.05
 # count as proof that the sensors behind it are alive, in W. Small enough to
 # catch any real household change, large enough to ignore float noise.
 GRID_READING_ALIVE_W = 5.0
+# Extra load the effective price is calculated for, in kW: about an appliance. Of a
+# smaller surplus it uses all, and it buys the rest.
+EFFECTIVE_PRICE_LOAD_KW = 1.0
+# Net load nowcast, used for the effective price only. Tuned on eleven winter days:
+# the last quarter of an hour predicts best, and beyond three hours it adds nothing.
+NOWCAST_SAMPLE_INTERVAL_S = 30
+NOWCAST_WINDOW_MIN = 15
+# Of the 30 samples in a window: fewer means that it does not cover it.
+NOWCAST_MIN_SAMPLES = 20
+NOWCAST_HALF_LIFE_H = 1.5
+NOWCAST_HORIZON_H = 3.0
+# A corrected surplus is at most this many times the forecast PV: near sunset a
+# correction measured in full sun would otherwise invent one.
+NOWCAST_MAX_PV_FACTOR = 2.0
+# Grid meters that have all been silent for this long do not measure anything,
+# and neither does a single sensor that holds on to a power.
+NOWCAST_MAX_AGE_S = 300.0
 # How long the first step of a plan may outlive its price period. The run that
 # replaces it is triggered at the period boundary, so past this the optimizer is
 # failing and the battery is stood down instead of kept on an expired plan.

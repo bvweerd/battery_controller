@@ -782,8 +782,8 @@ async def test_async_setup_with_power_sensors(hass):
 
     coord._price_model.async_update_pattern.assert_called_once()
     coord._feed_in_price_model.async_update_pattern.assert_called_once()
-    # price_model_refresh, watchdog and realtime intervals
-    assert len(registered_intervals) == 3
+    # price_model_refresh, watchdog, nowcast and realtime intervals
+    assert len(registered_intervals) == 4
 
 
 @pytest.mark.asyncio

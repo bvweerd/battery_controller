@@ -12,8 +12,10 @@ from .const import (
     ACTION_DISCHARGING,
     ACTION_IDLE,
     DC_TO_AC_INVERTER_EFFICIENCY,
+    EFFECTIVE_PRICE_LOAD_KW,
     MAX_SOC_STATES,
     MIN_CYCLE_KWH,
+    NOWCAST_MAX_PV_FACTOR,
     POWER_IDLE_THRESHOLD_KW,
     POWER_STEP_W,
     SOC_RESOLUTION_WH,
@@ -855,6 +857,73 @@ def planned_net_grid_kw(
     return net_grid_kw
 
 
+def follow_net_load(
+    battery_config: BatteryConfig,
+    net_grid_kw: list[float],
+    power_schedule_kw: list[float],
+    soc_schedule_kwh: list[float],
+    pv_forecast: list[float],
+    step_durations_hours: list[float],
+    corrections_kw: list[float],
+    feed_in_forecast: list[float] | None,
+    charge_value: float,
+    balances: bool = True,
+) -> tuple[list[float], list[float]]:
+    """Grid exchange and battery power per step, when the net load is different.
+
+    ``corrections_kw`` is what the net load (consumption minus PV) differs from
+    the forecast. A battery that ``balances`` does not hold its planned power
+    then: it covers no more than the house uses, and stores no more than the
+    surplus, but takes up one the plan did not see if storing beats exporting.
+    What the plan buys or exports on purpose does not change. What is stored more
+    than planned takes up room in the later steps.
+    """
+    balanced_kw = POWER_STEP_W / 1000
+    nets = list(net_grid_kw)
+    powers = list(power_schedule_kw)
+    charge_eff = battery_config.charge_efficiency
+    extra_kwh = 0.0  # stored on top of the plan so far
+    for t, (net_kw, planned_kw, hours, correction_kw) in enumerate(
+        zip(net_grid_kw, power_schedule_kw, step_durations_hours, corrections_kw)
+    ):
+        if not correction_kw or hours <= 0:
+            continue
+        power_kw = planned_kw
+        planned_house_kw = net_kw - power_kw
+        pv_kw = max(0.0, pv_forecast[t]) if t < len(pv_forecast) else 0.0
+        house_kw = max(
+            planned_house_kw + correction_kw,
+            min(planned_house_kw, -NOWCAST_MAX_PV_FACTOR * pv_kw),
+        )
+        surplus_kw = max(0.0, -house_kw)
+        if balances:
+            exports = net_kw < -balanced_kw
+            room_kwh = battery_config.max_soc_kwh - soc_schedule_kwh[t] - extra_kwh
+            max_charge_kw = min(
+                battery_config.max_charge_power_kw,
+                max(0.0, room_kwh) / (hours * charge_eff),
+            )
+            if power_kw > 0 and net_kw <= balanced_kw:
+                # Stores a surplus: all of it, unless the plan exports the rest
+                limit_kw = power_kw if exports else max_charge_kw
+                power_kw = min(surplus_kw, limit_kw, max_charge_kw)
+            elif power_kw <= 0 and not exports:
+                power_kw = max(power_kw, -max(0.0, house_kw))
+                feed_in = feed_in_forecast[t] if feed_in_forecast else None
+                if (
+                    surplus_kw > balanced_kw
+                    and feed_in is not None
+                    and charge_value > feed_in
+                ):
+                    power_kw = min(surplus_kw, max_charge_kw)
+            extra_kwh += (
+                (max(0.0, power_kw) - max(0.0, planned_kw)) * hours * charge_eff
+            )
+        nets[t] = house_kw + power_kw
+        powers[t] = power_kw
+    return nets, powers
+
+
 def effective_prices(
     net_grid_kw: list[float],
     power_schedule_kw: list[float],
@@ -863,23 +932,24 @@ def effective_prices(
     charge_value: float,
     export_credit_forecast: list[float] | None = None,
 ) -> list[float]:
-    """Price of one more kWh of consumption per step, when the plan is followed.
+    """Price per kWh for an extra load of EFFECTIVE_PRICE_LOAD_KW, per step.
 
-    - The plan exports: the kWh costs its feed-in revenue, plus the storage tax
-      credit when it is battery energy that is exported less.
-    - The battery takes up the PV surplus: the kWh is stored less. It costs what
-      it would be worth in the battery (``charge_value``, EUR per kWh AC), which
-      lies between the two prices: beyond them, buying or not exporting is the
-      better alternative.
-    - Otherwise: the buy price. Also while the battery covers the house: the plan
-      discharges down to the price at which that just pays, wear and price spread
-      included, so buying is close to what the kWh costs. It is also what the kWh
-      costs when the battery cannot supply it.
+    When the plan is followed, that load takes its power from, in this order:
 
-    An exchange below one power step counts as balanced: the plan cannot follow
-    the load more closely than that, so its sign says nothing.
+    - What the plan exports: it costs the feed-in revenue, plus the storage tax
+      credit for the part that is battery energy. PV goes first.
+    - The PV surplus the battery takes up: less is stored. It costs what it would
+      be worth in the battery (``charge_value``, EUR per kWh AC), which lies
+      between the two prices: beyond them, buying or not exporting is the better
+      alternative.
+    - The grid, at the buy price. Also while the battery covers the house: the
+      plan discharges down to the price at which that just pays, wear and price
+      spread included, so buying is close to what the kWh costs. It is also what
+      the kWh costs when the battery cannot supply it.
+
+    The price is the average over that load, so a small surplus gives a small dip
+    and a forecast that is slightly off a slightly different price.
     """
-    balanced_kw = POWER_STEP_W / 1000
     prices: list[float] = []
     credits = export_credit_forecast or [0.0] * len(net_grid_kw)
     for net_kw, power_kw, buy, sell, credit in zip(
@@ -889,14 +959,24 @@ def effective_prices(
         feed_in_forecast or price_forecast,
         credits,
     ):
-        if net_kw < -balanced_kw:
-            # Exporting more than the battery supplies: the next kWh is PV.
-            battery_energy = power_kw < 0 and net_kw >= power_kw
-            prices.append(sell + credit if battery_energy else sell)
-        elif net_kw <= balanced_kw and power_kw > 0:
-            prices.append(min(buy, max(sell, charge_value)))
-        else:
-            prices.append(buy)
+        exported_kw = max(0.0, -net_kw)
+        exported_battery_kw = min(exported_kw, max(0.0, -power_kw))
+        # An import above one power step is a charge from the grid on purpose:
+        # the battery keeps it up, and the extra load is bought.
+        stores_surplus = net_kw <= POWER_STEP_W / 1000
+        stored_kw = max(0.0, power_kw - max(0.0, net_kw)) if stores_surplus else 0.0
+
+        left_kw = EFFECTIVE_PRICE_LOAD_KW
+        cost = 0.0
+        for available_kw, price in (
+            (exported_kw - exported_battery_kw, sell),
+            (exported_battery_kw, sell + credit),
+            (stored_kw, min(buy, max(sell, charge_value))),
+        ):
+            used_kw = min(left_kw, available_kw)
+            cost += used_kw * price
+            left_kw -= used_kw
+        prices.append((cost + left_kw * buy) / EFFECTIVE_PRICE_LOAD_KW)
     return prices
 
 

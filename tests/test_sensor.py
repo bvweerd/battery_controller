@@ -863,6 +863,7 @@ class TestEffectivePriceSensor:
             "raw_today": [],
             "raw_tomorrow": [],
             "estimated_from": None,
+            "net_load_error_kw": None,
         }
 
     def test_forecast_covers_whole_local_days(self, freezer):
