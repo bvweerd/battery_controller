@@ -59,32 +59,45 @@ def _price(net_kw, power_kw, charge_value=0.2, feed_in=0.1):
 @pytest.mark.parametrize("power_kw", [-1.0, 0.0, 1.0])
 def test_buy_price_while_importing_and_feed_in_price_while_exporting(power_kw):
     assert _price(0.5, power_kw) == 0.3
-    assert _price(-0.5, power_kw) == 0.1
+    assert _price(-1.0, power_kw) == pytest.approx(0.1)
 
 
-@pytest.mark.parametrize("net_kw", [-0.05, 0.0, 0.05])
+@pytest.mark.parametrize(
+    ("surplus_kw", "price"), [(0.0, 0.3), (0.13, 0.274), (0.5, 0.2), (1, 0.1), (3, 0.1)]
+)
+def test_a_small_surplus_covers_part_of_the_load(surplus_kw, price):
+    assert _price(-surplus_kw, 0.0) == pytest.approx(price)
+
+
+def test_exported_stored_and_bought_energy_are_averaged():
+    # 0.2 kW at 0.1, 0.5 kW at 0.2 and 0.3 kW at 0.3
+    assert _price(-0.2, 0.5) == pytest.approx(0.21)
+
+
+@pytest.mark.parametrize("net_kw", [0.0, 0.05])
 def test_stored_value_only_while_the_battery_takes_up_the_surplus(net_kw):
-    assert _price(net_kw, 1.0) == 0.2
+    assert _price(net_kw, 1.05) == pytest.approx(0.2)
     assert _price(net_kw, -1.0) == 0.3  # covering the house
     assert _price(net_kw, 0.0) == 0.3
 
 
 def test_stored_value_stays_between_the_two_prices():
-    assert _price(0.0, 1.0, charge_value=0.02) == 0.1
-    assert _price(0.0, 1.0, charge_value=0.9) == 0.3
+    assert _price(0.0, 1.0, charge_value=0.02) == pytest.approx(0.1)
+    assert _price(0.0, 1.0, charge_value=0.9) == pytest.approx(0.3)
 
 
 def test_storage_tax_credit_counts_for_exported_battery_energy_only():
     def price(net_kw, power_kw):
         return effective_prices(
-            [net_kw], [power_kw], [0.3], [0.1], 0.2, export_credit_forecast=[0.09, 0.09]
+            [net_kw], [power_kw], [0.3], [0.1], 0.2, export_credit_forecast=[0.09]
         )[0]
 
     assert price(-1.0, -1.5) == pytest.approx(0.19)
-    assert price(-2.0, -1.5) == 0.1  # PV is exported on top: the next kWh is solar
-    assert price(-1.0, 0.0) == 0.1
+    assert price(-2.5, -1.5) == pytest.approx(0.1)  # PV goes first
+    assert price(-1.5, -1.0) == pytest.approx(0.145)  # half PV, half battery
+    assert price(-1.0, 0.0) == pytest.approx(0.1)
     assert price(1.0, -1.5) == 0.3
 
 
 def test_buy_price_without_feed_in_prices():
-    assert _price(-1.0, 0.0, feed_in=None) == 0.3
+    assert _price(-1.0, 0.0, feed_in=None) == pytest.approx(0.3)

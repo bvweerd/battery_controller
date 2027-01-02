@@ -640,7 +640,7 @@ class BatteryShadowPriceSensor(BatteryControllerSensor):
 
 
 class EffectivePriceSensor(BatteryControllerSensor, RestoreEntity):
-    """Price of one more kWh of consumption, given the forecasts and the plan.
+    """Price per kWh of an extra load, given the forecasts and the plan.
 
     See effective_prices. It assumes that the battery follows the plan, so it
     does not reflect a manual setpoint.
@@ -793,12 +793,18 @@ class EffectivePriceSensor(BatteryControllerSensor, RestoreEntity):
         # also on the days the clock changes.
         today = dt_util.start_of_local_day()
         estimated_from = self.coordinator.data.get("estimated_prices_from")
+        net_load_error = self.coordinator.data.get("net_load_error_kw")
         return {
             "raw_today": self._whole_day(today, periods),
             "raw_tomorrow": self._whole_day(today + timedelta(days=1), periods),
             # Later prices are not published yet but estimated from history.
             "estimated_from": (
                 dt_util.as_local(estimated_from).isoformat() if estimated_from else None
+            ),
+            # Measured minus forecast consumption less PV, over the last quarter
+            # of an hour; the coming hours are corrected with it.
+            "net_load_error_kw": (
+                None if net_load_error is None else round(net_load_error, 3)
             ),
         }
 

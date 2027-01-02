@@ -30,10 +30,12 @@ from .const import (
     DEFAULT_MIN_PRICE_SPREAD,
     DOMAIN,
     GRID_READING_ALIVE_W,
+    MODE_FOLLOW_SCHEDULE,
     MODE_HYBRID,
     MODE_HYBRID_PLUS,
     MODE_MANUAL,
     MODE_ZERO_GRID,
+    NOWCAST_SAMPLE_INTERVAL_S,
     PRICE_CHANGE_REOPTIMIZE_ABS_EUR,
     PRICE_CHANGE_REOPTIMIZE_THRESHOLD,
     PRICE_SENSOR_GRACE_S,
@@ -54,6 +56,7 @@ from .helpers import (
     synthesize_timestamps,
     usable_state,
 )
+from .net_load_nowcast import forecast_net_load_kw
 from .optimization_fail_safe import (
     STAND_DOWN_NO_SOC,
     STAND_DOWN_PLAN_EXPIRED,
@@ -62,6 +65,7 @@ from .optimization_fail_safe import (
 )
 from .optimizer import (
     effective_prices,
+    follow_net_load,
     optimize_battery_schedule,
     planned_net_grid_kw,
 )
@@ -205,6 +209,13 @@ class OptimizationCoordinator(FailSafeControl):
             self._handle_watchdog,
             timedelta(seconds=WATCHDOG_INTERVAL_S),
         )
+
+        if self._power_consumption_sensors or self._power_production_sensors:
+            self._unsub_nowcast = async_track_time_interval(
+                self.hass,
+                self._sample_net_load,
+                timedelta(seconds=NOWCAST_SAMPLE_INTERVAL_S),
+            )
 
         @callback
         def _on_forecast_update() -> None:
@@ -396,6 +407,18 @@ class OptimizationCoordinator(FailSafeControl):
             mid_point,
             int((mid_point - now).total_seconds() / 60),
         )
+
+    @callback
+    def _sample_net_load(self, now: datetime) -> None:
+        """Compare the measured net load with its forecast, for the nowcast."""
+        if self._pv_curtailed:
+            # The forecast knows nothing of suppressed production
+            self._net_load_nowcast.clear()
+            return
+        measured_kw = self._measured_net_load_kw()
+        forecast_kw = forecast_net_load_kw(self.forecast_coordinator.data, now)
+        if measured_kw is not None and forecast_kw is not None:
+            self._net_load_nowcast.add(now, measured_kw, forecast_kw)
 
     @callback
     def _handle_soc_available(self, event: Event[EventStateChangedData]) -> None:
@@ -715,6 +738,7 @@ class OptimizationCoordinator(FailSafeControl):
             "_unsub_price_model_refresh",
             "_unsub_realtime",
             "_unsub_watchdog",
+            "_unsub_nowcast",
         ):
             unsub = getattr(self, attr)
             if unsub:
@@ -1559,6 +1583,43 @@ class OptimizationCoordinator(FailSafeControl):
         self._last_battery_setpoints = dict(battery_setpoints)
         self._record_dispatched_setpoints(battery_setpoints, dt_util.utcnow())
 
+        # Storing a kWh also costs wear and half the price spread, as in the
+        # objective of the plan.
+        charge_value = battery_config.charge_efficiency * (
+            result.surplus_value_eur_kwh
+            - degradation_cost_per_kwh
+            - max(0.0, min_spread) / 2
+        )
+        net_grid_power_kw = result.power_schedule_kw
+        net_grid_kw = planned_net_grid_kw(
+            battery_config,
+            result.power_schedule_kw,
+            result.soc_schedule_kwh,
+            pv_forecast,
+            consumption_forecast,
+            step_durations_hours,
+            pv_dc_forecast,
+        )
+        # For the effective price only: the plan itself keeps to the forecast, so
+        # that it does not change each time the heat pump starts or stops.
+        net_load_error_kw: float | None = None
+        if not self._pv_curtailed:
+            net_load_error_kw = self._net_load_nowcast.error_kw(now_utc)
+            corrections_kw = self._net_load_nowcast.corrections_kw(now_utc, step_starts)
+            if corrections_kw is not None:
+                net_grid_kw, net_grid_power_kw = follow_net_load(
+                    battery_config,
+                    net_grid_kw,
+                    result.power_schedule_kw,
+                    result.soc_schedule_kwh,
+                    pv_forecast,
+                    step_durations_hours,
+                    corrections_kw,
+                    resampled_feed_in,
+                    charge_value,
+                    balances=self._control_mode != MODE_FOLLOW_SCHEDULE,
+                )
+
         return {
             "optimization_result": result,
             "battery_state": battery_state,
@@ -1594,28 +1655,15 @@ class OptimizationCoordinator(FailSafeControl):
             "feed_in_price_forecast_model": feed_in_price_forecast_model,
             "feed_in_price_forecast": resampled_feed_in,
             "effective_price_forecast": effective_prices(
-                planned_net_grid_kw(
-                    battery_config,
-                    result.power_schedule_kw,
-                    result.soc_schedule_kwh,
-                    pv_forecast,
-                    consumption_forecast,
-                    step_durations_hours,
-                    pv_dc_forecast,
-                ),
-                result.power_schedule_kw,
+                net_grid_kw,
+                net_grid_power_kw,
                 resampled_prices,
                 resampled_feed_in,
-                # Storing a kWh also costs wear and half the price spread, as in
-                # the objective of the plan.
-                charge_value=battery_config.charge_efficiency
-                * (
-                    result.surplus_value_eur_kwh
-                    - degradation_cost_per_kwh
-                    - max(0.0, min_spread) / 2
-                ),
+                charge_value=charge_value,
                 export_credit_forecast=result.export_credit_forecast,
             ),
+            # What the net load was off by lately; None without measurements.
+            "net_load_error_kw": net_load_error_kw,
             "price_period_starts": price_start_times[:n_steps],
             # Buy prices of today so far, for graphs that look back.
             "started_prices_today": (
