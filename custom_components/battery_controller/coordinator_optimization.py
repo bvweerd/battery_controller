@@ -619,6 +619,8 @@ class OptimizationCoordinator(FailSafeControl):
         else:
             # A sensor reported again: the next episode starts with its step.
             self._stale_escape_used = False
+        if controller_mode == "zero_grid":
+            self._zero_grid_corrected_at = dt_util.utcnow()
 
         prev_target = (
             self.data.get("control_action", {}).get("target_power_kw")
@@ -1465,6 +1467,7 @@ class OptimizationCoordinator(FailSafeControl):
 
         control_action = self._control_action(
             grid_is_live=realtime_grid_w is not None,
+            hold_zero_grid=self._realtime_loop_corrects,
             current_grid_w=controller_grid_w,
             current_soc_kwh=battery_state.soc_kwh,
             current_battery_w=battery_state.power_kw * 1000,
