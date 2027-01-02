@@ -20,6 +20,7 @@ from .const import (
     CONF_BATTERY_POWER_SENSOR,
     CONF_INVERT_BATTERY_POWER,
     DOMAIN,
+    POWER_SIGN_MAX_GAP_S,
     POWER_SIGN_MIN_DURATION_S,
     POWER_SIGN_MIN_POWER_KW,
     POWER_SIGN_MIN_SAMPLES,
@@ -35,7 +36,10 @@ def battery_power_sign(subentry_data: Mapping[str, Any]) -> int:
 
 @dataclass
 class _Evidence:
-    since: datetime
+    charging: bool  # direction of the last setpoint that was not about zero
+    counted_at: datetime  # only a reading reported after this moment counts
+    since: datetime | None = None  # first contradiction
+    last: datetime | None = None  # latest contradiction
     samples: int = 0
 
 
@@ -43,8 +47,10 @@ class PowerSignMonitor:
     """Reports a battery that keeps moving against its setpoint.
 
     The sign is never corrected automatically: a wrong guess would disturb the
-    control of a real battery. An inverter takes a while to reverse, so only a
-    contradiction that lasts counts, and one sample that agrees clears it.
+    control of a real battery. An inverter takes a while to reverse and a sensor
+    may report slowly, so every reading counts once, only when it is newer than
+    the last reversal, and the contradiction has to last. One reading that agrees
+    clears it.
     """
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
@@ -61,18 +67,43 @@ class PowerSignMonitor:
         subentry_data: Mapping[str, Any],
         setpoint_kw: float,
         power_kw: float,
+        reported_at: datetime,
         now: datetime,
     ) -> None:
         """Compare the measured power with the setpoint (positive = charge)."""
-        if min(abs(setpoint_kw), abs(power_kw)) < POWER_SIGN_MIN_POWER_KW:
+        if abs(setpoint_kw) < POWER_SIGN_MIN_POWER_KW:
             return  # says nothing about the direction
-        if (setpoint_kw > 0) == (power_kw > 0):
-            self._evidence.pop(subentry_id, None)
+        charging = setpoint_kw > 0
+        evidence = self._evidence.get(subentry_id)
+        if evidence is None:
+            evidence = self._evidence[subentry_id] = _Evidence(charging, now)
+            return
+        if evidence.charging != charging:
+            # Readings from before the reversal are still about the old direction.
+            evidence.charging = charging
+            evidence.counted_at = now
+            return
+        if (
+            reported_at <= evidence.counted_at
+            or abs(power_kw) < POWER_SIGN_MIN_POWER_KW
+        ):
+            return
+        evidence.counted_at = reported_at
+        if charging == (power_kw > 0):
+            evidence.since = evidence.last = None
+            evidence.samples = 0
             if subentry_id in self._reported:
                 self._reported.discard(subentry_id)
                 ir.async_delete_issue(self._hass, DOMAIN, self._issue_id(subentry_id))
             return
-        evidence = self._evidence.setdefault(subentry_id, _Evidence(now))
+        if (
+            evidence.since is None
+            or evidence.last is None
+            or now - evidence.last > timedelta(seconds=POWER_SIGN_MAX_GAP_S)
+        ):
+            evidence.since = now
+            evidence.samples = 0
+        evidence.last = now
         evidence.samples += 1
         if (
             subentry_id in self._reported

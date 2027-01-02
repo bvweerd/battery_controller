@@ -242,7 +242,8 @@ class FleetReadings(OptimizationState):
                     power_kw = power_value  # Already kW
                 else:
                     self._warn_unit_once(power_sensor, unit, "treating value as kW")
-            power_kw *= battery_power_sign(subentry_data)
+            # + 0.0 turns the -0.0 of an inverted zero into a plain zero.
+            power_kw = power_kw * battery_power_sign(subentry_data) + 0.0
 
         # Use the previous run's setpoint for mode classification instead of
         # the power sensor value: the sensor may briefly read 0 between samples,
@@ -259,19 +260,21 @@ class FleetReadings(OptimizationState):
         """Compare each battery's power with the setpoint it is executing.
 
         Call this after reading the battery state and before publishing a new
-        setpoint: the published one has then been in force for a full tick.
+        setpoint, so that the reading belongs to the published one.
         """
         setpoints = (self.data or {}).get("battery_setpoints") or {}
         now = dt_util.utcnow()
         for sid, data in self._battery_subentries:
-            state = self._per_battery_states.get(sid)
-            if (
-                state is not None
-                and sid in setpoints
-                and usable_state(self.hass, data.get(CONF_BATTERY_POWER_SENSOR))
-            ):
+            battery = self._per_battery_states.get(sid)
+            reading = usable_state(self.hass, data.get(CONF_BATTERY_POWER_SENSOR))
+            if battery is not None and sid in setpoints and reading is not None:
                 self._power_sign_monitor.check(
-                    sid, data, setpoints[sid], state.power_kw, now
+                    sid,
+                    data,
+                    setpoints[sid],
+                    battery.power_kw,
+                    reading.last_reported or reading.last_updated,
+                    now,
                 )
 
     def get_current_battery_state(self) -> BatteryState:

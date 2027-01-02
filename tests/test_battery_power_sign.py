@@ -34,6 +34,7 @@ from .conftest import make_optimization_coordinator
 
 POWER = "sensor.battery_power"
 SOC = "sensor.test_soc"
+NOW = dt_util.utcnow()
 DATA = {CONF_BATTERY_POWER_SENSOR: POWER}
 
 
@@ -72,6 +73,13 @@ def test_option_inverts_the_battery_state(
     inverted = _coordinator(hass, invert=True).get_current_battery_state()
     assert plain.power_kw == pytest.approx(-0.8)
     assert inverted.power_kw == pytest.approx(0.8)
+
+
+def test_inverted_zero_has_no_sign(hass: HomeAssistant) -> None:
+    """The sensor must not show -0.0 while the battery stands still."""
+    hass.states.async_set(POWER, "0", {"unit_of_measurement": "W"})
+    state = _coordinator(hass, invert=True).get_current_battery_state()
+    assert str(state.power_kw) == "0.0"
 
 
 def test_option_inverts_the_storage_tax_reading(hass: HomeAssistant) -> None:
@@ -133,15 +141,22 @@ def test_option_is_stored_only_when_on() -> None:
 
 
 def _feed(
-    monitor: PowerSignMonitor, samples: list[tuple[float, float]], step_s: float
+    monitor: PowerSignMonitor,
+    samples: list[tuple[float, float]],
+    step_s: float,
+    *,
+    start_s: float = 0,
+    report_every: int = 1,
 ) -> None:
-    start = dt_util.utcnow()
+    start = NOW + timedelta(seconds=start_s)
     for index, (setpoint_kw, power_kw) in enumerate(samples):
+        reported = index - index % report_every
         monitor.check(
             "bat1",
             DATA,
             setpoint_kw,
             power_kw,
+            start + timedelta(seconds=reported * step_s),
             start + timedelta(seconds=index * step_s),
         )
 
@@ -149,11 +164,11 @@ def _feed(
 @pytest.mark.parametrize(
     ("samples", "step_s", "reported"),
     [
-        pytest.param([(0.2, -0.2)] * 11, 30, True, id="charging"),
-        pytest.param([(-0.2, 0.2)] * 11, 30, True, id="discharging"),
-        pytest.param([(0.2, -0.2), (0.0, 0.0)] * 6, 30, True, id="oscillating"),
-        pytest.param([(0.2, -0.2)] * 10, 30, False, id="too short"),
-        pytest.param([(0.2, -0.2)] * 4, 900, False, id="too few samples"),
+        pytest.param([(0.2, -0.2)] * 12, 30, True, id="charging"),
+        pytest.param([(-0.2, 0.2)] * 12, 30, True, id="discharging"),
+        pytest.param([(0.2, -0.2), (0.0, 0.0)] * 7, 30, True, id="oscillating"),
+        pytest.param([(0.2, -0.2)] * 11, 30, False, id="too short"),
+        pytest.param([(0.2, -0.2)] * 5, 900, False, id="too few samples"),
         pytest.param([(0.2, 0.2)] * 30, 30, False, id="right sign"),
         pytest.param([(0.2, -0.04)] * 30, 30, False, id="standby power"),
         pytest.param(
@@ -172,11 +187,30 @@ async def test_issue_only_for_a_lasting_contradiction(
     assert bool(_issues(hass)) is reported
 
 
+async def test_contradictions_far_apart_do_not_add_up(hass: HomeAssistant) -> None:
+    """A lag in the morning is no evidence for one in the evening."""
+    monitor = PowerSignMonitor(hass, "entry")
+    _feed(monitor, [(0.2, -0.2)] * 4, 30)
+    _feed(monitor, [(0.2, -0.2)] * 8, 30, start_s=12 * 3600)
+    assert not _issues(hass)
+
+
+async def test_old_reading_is_counted_once(hass: HomeAssistant) -> None:
+    """A slow sensor keeps showing the old direction after a reversal."""
+    monitor = PowerSignMonitor(hass, "entry")
+    _feed(monitor, [(-1.0, -1.0)] * 3, 30)
+    _feed(monitor, [(1.0, -1.0)] * 40, 30, start_s=90, report_every=40)
+    assert not _issues(hass)
+
+
 async def test_issue_disappears(hass: HomeAssistant) -> None:
     """A reading that agrees, or a reload, withdraws the issue."""
     monitor = PowerSignMonitor(hass, "entry")
-    for withdraw in (lambda: _feed(monitor, [(0.2, 0.2)], 30), monitor.clear):
-        _feed(monitor, [(0.2, -0.2)] * 11, 30)
+    for start_s, withdraw in (
+        (0, lambda: _feed(monitor, [(0.2, 0.2)], 30, start_s=600)),
+        (1000, monitor.clear),
+    ):
+        _feed(monitor, [(0.2, -0.2)] * 12, 30, start_s=start_s)
         assert _issues(hass) == ["battery_power_sign_entry_bat1"]
         withdraw()
         assert not _issues(hass)
@@ -189,8 +223,8 @@ async def test_coordinator_checks_the_executed_setpoint(
     """The published setpoint and the corrected reading are compared."""
     coordinator = _coordinator(hass, invert=invert)
     coordinator.data = {"battery_setpoints": {"bat1": 0.2}}
-    hass.states.async_set(POWER, "-200", {"unit_of_measurement": "W"})
-    for _ in range(11):
+    for _ in range(12):
+        hass.states.async_set(POWER, "-200", {"unit_of_measurement": "W"})
         coordinator.get_current_battery_state()
         coordinator._check_power_signs()
         freezer.tick(timedelta(seconds=30))

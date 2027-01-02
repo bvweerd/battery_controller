@@ -351,6 +351,8 @@ STALE_SENSOR_MIN_LIMIT_S = 60.0
 # probably has the wrong sign. Long enough for a slow inverter to reverse.
 POWER_SIGN_MIN_SAMPLES = 5
 POWER_SIGN_MIN_DURATION_S = 300.0
+# Without a new contradiction for this long, the earlier ones no longer count.
+POWER_SIGN_MAX_GAP_S = 1800.0
 # Below this power a reading may be standby use or noise.
 POWER_SIGN_MIN_POWER_KW = 0.05
 # How much the summed grid reading must move between two real-time ticks to
