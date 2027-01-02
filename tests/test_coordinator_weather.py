@@ -258,8 +258,42 @@ async def test_start_idx_logic(hass):
         coord = WeatherDataCoordinator(hass)
         result = await coord._async_update_data()
 
-    # First value should be radiation at index 10 = 100.0
-    assert result["radiation_forecast"][0] == pytest.approx(100.0)
+    # 10:00-11:00 is the mean that open-meteo stamps 11:00
+    assert result["radiation_forecast"][0] == pytest.approx(110.0)
+
+
+@pytest.mark.asyncio
+async def test_radiation_still_covers_48_hours_at_the_end_of_the_day(hass):
+    """Three forecast days and the past one leave just enough at 23:00 UTC."""
+    hours = list(range(96))
+    response = _make_weather_response(
+        radiation=[float(h) for h in hours],
+        dni=[float(h) for h in hours],
+        diffuse=[float(h) for h in hours],
+        wind=[float(h) for h in hours],
+        temperature=[float(h) for h in hours],
+    )
+    start = datetime(2024, 6, 14, tzinfo=timezone.utc)
+    response["hourly"]["time"] = [
+        (start + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in hours
+    ]
+    mock_resp = AsyncMock()
+    mock_resp.status = 200
+    mock_resp.json = AsyncMock(return_value=response)
+    mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
+    mock_resp.__aexit__ = AsyncMock(return_value=None)
+    module = "custom_components.battery_controller.coordinator_weather"
+    with (
+        patch(f"{module}.async_get_clientsession") as session,
+        patch(f"{module}.dt_util.utcnow", return_value=start + timedelta(hours=47)),
+    ):
+        session.return_value.get = MagicMock(return_value=mock_resp)
+        result = await WeatherDataCoordinator(hass)._async_update_data()
+
+    for key in ("radiation_forecast", "dni_forecast", "diffuse_forecast"):
+        assert result[key] == [float(h) for h in range(48, 96)]
+    assert result["temperature_forecast"][0] == 47.0
+    assert result["wind_speed_forecast"][0] == 47.0
 
 
 @pytest.mark.asyncio
@@ -318,7 +352,7 @@ async def test_async_update_data_invalid_radiation_value_raises_update_failed(ha
         return_value={
             "hourly": {
                 "time": ["2024-06-15T10:00:00", "2024-06-15T11:00:00"],
-                "shortwave_radiation": ["bad-value", 200.0],
+                "shortwave_radiation": [200.0, "bad-value"],
             }
         }
     )
@@ -382,10 +416,10 @@ async def test_async_update_data_null_values_treated_as_zero(hass):
         coord = WeatherDataCoordinator(hass)
         result = await coord._async_update_data()
 
-    assert result["radiation_forecast"][0] == pytest.approx(100.0)
-    assert result["radiation_forecast"][1] == pytest.approx(0.0)
-    assert result["dni_forecast"][1] == pytest.approx(0.0)
-    assert result["diffuse_forecast"][1] == pytest.approx(0.0)
+    # Radiation is stamped at the end of its hour, so its gap is in the first one
+    assert result["radiation_forecast"][:2] == pytest.approx([0.0, 100.0])
+    assert result["dni_forecast"][:2] == pytest.approx([0.0, 50.0])
+    assert result["diffuse_forecast"][:2] == pytest.approx([0.0, 20.0])
     assert result["wind_speed_forecast"][1] == pytest.approx(0.0)
     # A missing temperature repeats its neighbour: 0 °C would be a cold hour.
     assert result["temperature_forecast"][1] == result["temperature_forecast"][0]
