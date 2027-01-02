@@ -101,6 +101,10 @@ class WeatherDataCoordinator(DataUpdateCoordinator):
                 start_idx = i
                 break
 
+        # Radiation is the mean of the preceding hour: what the sun does from 10:00
+        # to 11:00 is stamped 11:00. Temperature and wind are instantaneous.
+        sun_idx = start_idx + 1
+
         # Extract next 48 hours. Open-meteo occasionally returns null for
         # individual hours (typically at the forecast edge); treat those as
         # 0.0 instead of failing the whole update.
@@ -109,16 +113,16 @@ class WeatherDataCoordinator(DataUpdateCoordinator):
 
         try:
             radiation_forecast = [
-                _to_float(v) for v in radiation[start_idx : start_idx + 48]
+                _to_float(v) for v in radiation[sun_idx : sun_idx + 48]
             ]
             n = len(radiation_forecast)
             dni_forecast = (
-                [_to_float(v) for v in dni[start_idx : start_idx + 48]]
+                [_to_float(v) for v in dni[sun_idx : sun_idx + 48]]
                 if dni
                 else [0.0] * n
             )
             diffuse_forecast = (
-                [_to_float(v) for v in diffuse[start_idx : start_idx + 48]]
+                [_to_float(v) for v in diffuse[sun_idx : sun_idx + 48]]
                 if diffuse
                 else [0.0] * n
             )
