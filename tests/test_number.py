@@ -14,6 +14,7 @@ from custom_components.battery_controller.const import (
     CONF_MAX_DISCHARGE_POWER_KW,
     CONF_MIN_PRICE_SPREAD,
     CONF_ZERO_GRID_DEADBAND_W,
+    CONF_ZERO_GRID_OFFSET_W,
     DEFAULT_DEGRADATION_COST_PER_CYCLE,
     DEFAULT_MANUAL_POWER_SETPOINT_W,
     DEFAULT_MAX_CHARGE_POWER_KW,
@@ -27,6 +28,7 @@ from custom_components.battery_controller.number import (
     ManualPowerSetpointNumber,
     MinPriceSpreadNumber,
     ZeroGridDeadbandNumber,
+    ZeroGridOffsetNumber,
     async_setup_entry,
 )
 
@@ -175,6 +177,21 @@ class TestZeroGridDeadbandNumber:
         assert n.native_value == DEFAULT_ZERO_GRID_DEADBAND_W
 
 
+@pytest.mark.asyncio
+async def test_zero_grid_offset_default_and_negative_value():
+    """The offset defaults to 0 W and accepts an export target."""
+    entry = _make_entry()
+    n = ZeroGridOffsetNumber(_make_hass(), entry, _make_device(), {})
+    n.async_write_ha_state = MagicMock()
+    assert n.native_value == 0.0
+
+    await n.async_set_native_value(-50.0)
+
+    n.hass.config_entries.async_update_entry.assert_called_once_with(
+        entry, options={CONF_ZERO_GRID_OFFSET_W: -50.0}
+    )
+
+
 # ---------------------------------------------------------------------------
 # ManualPowerSetpointNumber
 # ---------------------------------------------------------------------------
@@ -277,7 +294,7 @@ async def test_async_setup_entry_adds_entities():
     await async_setup_entry(hass, entry, async_add_entities)
 
     async_add_entities.assert_called_once()
-    assert len(added) == 4
+    assert len(added) == 5
 
 
 @pytest.mark.asyncio

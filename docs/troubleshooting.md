@@ -49,6 +49,7 @@ control publishes 0 W without them.
 - **The correction is within the deadband.** The loop corrects half the error per tick and
   skips changes smaller than **Zero Grid Deadband** (50 W). A steady error below about twice
   the deadband is left alone. Lower the deadband to change that.
+- **A Zero Grid Offset is set.** The loop then regulates to that grid power instead of 0 W.
 - **Your automation or inverter ignores small setpoints.** The grid then does not change, a
   sensor that only reports changes goes quiet, and its reading counts as stale. The log shows
   `Grid power sensor stale; allowing one correction away from zero`. Raising the
@@ -85,8 +86,11 @@ Updated consumption pattern from 1 energy sensors, 0 hourly buckets, 0 seasonal 
 | 0 hourly buckets, statistics exist | Wrong type, usually a `state_class` of `measurement`. See [verifying your consumption sensors](installation.md#verifying-your-consumption-sensors) |
 | A few hundred buckets, still too low | A term of the [household load](configuration.md#household-load) is missing. Each one logs a warning |
 
-Waiting does not help. After you correct the sensor, the last 14 days are read at the next
-refresh, within 15 minutes.
+Waiting does not help. After you correct the sensor, the last 14 days are read again
+within 24 hours, or right away when you reload the integration.
+
+If the forecast is only too low on cold days, set an
+[outdoor temperature sensor](configuration.md#heat-pump-or-electric-heating).
 
 If the forecast is too **high**, check the battery counters: without them, charging from the
 grid counts as consumption.

@@ -19,12 +19,14 @@ from .const import (
     CONF_MAX_DISCHARGE_POWER_KW,
     CONF_MIN_PRICE_SPREAD,
     CONF_ZERO_GRID_DEADBAND_W,
+    CONF_ZERO_GRID_OFFSET_W,
     DEFAULT_DEGRADATION_COST_PER_CYCLE,
     DEFAULT_MANUAL_POWER_SETPOINT_W,
     DEFAULT_MAX_CHARGE_POWER_KW,
     DEFAULT_MAX_DISCHARGE_POWER_KW,
     DEFAULT_MIN_PRICE_SPREAD,
     DEFAULT_ZERO_GRID_DEADBAND_W,
+    DEFAULT_ZERO_GRID_OFFSET_W,
     MODE_MANUAL,
 )
 
@@ -59,6 +61,7 @@ async def async_setup_entry(
         DegradationCostNumber(hass, entry, device, config),
         MinPriceSpreadNumber(hass, entry, device, config),
         ZeroGridDeadbandNumber(hass, entry, device, config),
+        ZeroGridOffsetNumber(hass, entry, device, config),
         ManualPowerSetpointNumber(hass, entry, device, config),
     ]
 
@@ -160,6 +163,23 @@ class ZeroGridDeadbandNumber(BatteryControllerNumber):
     _key = "zero_grid_deadband"
     _attr_translation_key = "zero_grid_deadband"
     _attr_native_min_value = 0.0
+    _attr_native_max_value = 500.0
+    _attr_native_step = 10.0
+    _attr_native_unit_of_measurement = "W"
+    _attr_mode = NumberMode.BOX
+
+
+class ZeroGridOffsetNumber(BatteryControllerNumber):
+    """Number entity for the grid power the zero-grid loop regulates to.
+
+    Same sign as the grid power sensor: positive = import, negative = export.
+    """
+
+    _conf_key = CONF_ZERO_GRID_OFFSET_W
+    _conf_default = DEFAULT_ZERO_GRID_OFFSET_W
+    _key = "zero_grid_offset"
+    _attr_translation_key = "zero_grid_offset"
+    _attr_native_min_value = -500.0
     _attr_native_max_value = 500.0
     _attr_native_step = 10.0
     _attr_native_unit_of_measurement = "W"

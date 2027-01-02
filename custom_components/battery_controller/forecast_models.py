@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from homeassistant.const import UnitOfEnergy, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -39,6 +41,61 @@ def _get_season(month: int) -> int:
 # Share of the already learned (hour, weekday) buckets a rebuild must cover
 # before it replaces the pattern instead of only updating it.
 _PATTERN_REPLACE_COVERAGE = 0.75
+
+# A single counter that moves more than this in an hour has jumped. Well above
+# MAX_PLAUSIBLE_CONSUMPTION_KW, which limits the household load: export and PV
+# of a large installation may exceed that while the load itself is ordinary.
+_COUNTER_JUMP_KWH = 500.0
+
+# Temperature-dependent consumption. Heat demand follows the outdoor temperature
+# averaged over the past day (a house reacts slowly) below a heating limit.
+_HEATING_LIMIT_C = 16.0
+_TEMPERATURE_WINDOW_HOURS = 24
+# Hours of that window that must be known before the average is trusted.
+_TEMPERATURE_MIN_HOURS = 18
+# Days needed per hour of the day before a temperature fit is used.
+_TEMPERATURE_MIN_SAMPLES = 7
+# Hours both sources must share before their difference is used. Nearly a whole
+# day: a sensor in the sun is off by day only, so half a day gives a wrong mean.
+_TEMPERATURE_OFFSET_MIN_HOURS = 20
+# Shrinks the slope towards zero while the days seen were all about as cold.
+_TEMPERATURE_RIDGE = 20.0
+# Do not extrapolate far beyond the coldest day that was learned from.
+_TEMPERATURE_EXTRAPOLATION = 1.25
+
+
+def _utc_hour(dt: datetime) -> datetime:
+    """Return the start of the UTC hour that contains dt."""
+    return dt.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+
+
+@dataclass(frozen=True)
+class _TemperatureFit:
+    """Household load for one hour of the day as a line over heating degrees."""
+
+    mean_load: float
+    mean_degrees: float
+    slope: float
+    max_degrees: float
+
+    @classmethod
+    def from_samples(cls, samples: list[tuple[float, float]]) -> _TemperatureFit:
+        """Fit (heating degrees, load) samples; load never falls as it gets colder."""
+        mean_x = sum(x for x, _ in samples) / len(samples)
+        mean_y = sum(y for _, y in samples) / len(samples)
+        covariance = sum((x - mean_x) * (y - mean_y) for x, y in samples)
+        variance = sum((x - mean_x) ** 2 for x, _ in samples)
+        return cls(
+            mean_load=mean_y,
+            mean_degrees=mean_x,
+            slope=max(0.0, covariance / (variance + _TEMPERATURE_RIDGE)),
+            max_degrees=max(x for x, _ in samples),
+        )
+
+    def load(self, degrees: float) -> float:
+        """Return the expected load in kW."""
+        degrees = min(degrees, self.max_degrees * _TEMPERATURE_EXTRAPOLATION)
+        return max(0.0, self.mean_load + self.slope * (degrees - self.mean_degrees))
 
 
 def _add_hours(start: datetime, hours: int) -> datetime:
@@ -164,6 +221,11 @@ class ConsumptionForecastModel:
     Battery charge and discharge come from the per-subentry energy counters; a
     warning is logged when they are missing, since grid charging would otherwise
     be learned as household load.
+
+    With outdoor_temperature_sensor set, each hour of the day is learned from all
+    days in the history as a function of the outdoor temperature, which is what
+    drives the load of a house with a heat pump. Hours without enough data or
+    without a temperature fall back to the (hour, weekday) pattern.
     """
 
     def __init__(
@@ -178,6 +240,7 @@ class ConsumptionForecastModel:
         battery_charge_sensors: list[str] | None = None,
         battery_discharge_sensors: list[str] | None = None,
         gross_load_sensors: list[str] | None = None,
+        outdoor_temperature_sensor: str | None = None,
     ):
         """Initialize consumption forecast model."""
         self.hass = hass
@@ -198,6 +261,17 @@ class ConsumptionForecastModel:
         self._seasonal_pattern: dict[tuple[int, int, int], float] = {}
         # Minimum samples to trust a seasonal bucket
         self._SEASONAL_MIN_SAMPLES: int = 2
+        self.outdoor_temperature_sensor = outdoor_temperature_sensor
+        # Local hour of day → load as a function of the outdoor temperature
+        self._temperature_fits: dict[int, _TemperatureFit] = {}
+        # UTC hour → outdoor temperature (°C): measured for the past, forecast
+        # for the future. Forecast hours stay in place as they pass, which
+        # bridges the time until the next daily read of the sensor.
+        self._outdoor_temperatures: dict[datetime, float] = {}
+        # The sensor's own readings, and how much warmer it reads than the
+        # weather service. The fits are on the sensor's scale.
+        self._measured_temperatures: dict[datetime, float] = {}
+        self._temperature_offset: float = 0.0
 
     async def async_update_pattern(self) -> None:
         """Update consumption pattern from historical energy data.
@@ -233,7 +307,7 @@ class ConsumptionForecastModel:
                 end_time,
                 set(all_sensors),
                 "hour",
-                None,
+                {"energy": UnitOfEnergy.KILO_WATT_HOUR},
                 {"change"},
             )
 
@@ -268,12 +342,25 @@ class ConsumptionForecastModel:
                     start_dt = parsed
                 return start_dt, float(value)
 
+            # A counter that jumps (reset, replaced, spurious reading) says
+            # nothing about its hour. Checked per counter: in the sum a jump in
+            # export or charging turns negative and would be learned as 0 kW.
+            unusable_hours: set[datetime] = set()
+            jumping_sensors: set[str] = set()
+
+            def _is_jump(value: float) -> bool:
+                return abs(value) > _COUNTER_JUMP_KWH
+
             positive = self.gross_load_sensors if measured else self.grid_import_sensors
             for sensor_id in positive:
                 for stat in stats.get(sensor_id, []):
                     result = _ts_and_value(stat, "change")
                     if result:
                         stat_dt, val = result
+                        if _is_jump(val):
+                            unusable_hours.add(stat_dt)
+                            jumping_sensors.add(sensor_id)
+                            continue
                         hourly_net[stat_dt] = hourly_net.get(stat_dt, 0.0) + val
 
             if not measured:
@@ -282,6 +369,10 @@ class ConsumptionForecastModel:
                         result = _ts_and_value(stat, "change")
                         if result:
                             stat_dt, val = result
+                            if _is_jump(val):
+                                unusable_hours.add(stat_dt)
+                                jumping_sensors.add(sensor_id)
+                                continue
                             hourly_net[stat_dt] = hourly_net.get(stat_dt, 0.0) - val
 
             # PV correction: add back historical PV production so that the
@@ -297,17 +388,45 @@ class ConsumptionForecastModel:
                     end_time,
                     set(self.pv_production_sensors),
                     "hour",
-                    None,
+                    {"energy": UnitOfEnergy.KILO_WATT_HOUR},
                     {"change"},
                 )
                 for sensor_id in self.pv_production_sensors:
+                    jumps: list[datetime] = []
+                    by_hour: dict[int, list[float]] = {}
                     for stat in pv_stats.get(sensor_id, []):
                         result = _ts_and_value(stat, "change")
                         if result:
                             stat_dt, val = result
-                            hourly_net[stat_dt] = hourly_net.get(stat_dt, 0.0) + max(
-                                0.0, val
-                            )
+                            if _is_jump(val):
+                                jumps.append(stat_dt)
+                                continue
+                            val = max(0.0, val)
+                            by_hour.setdefault(stat_dt.hour, []).append(val)
+                            hourly_net[stat_dt] = hourly_net.get(stat_dt, 0.0) + val
+                    if not jumps:
+                        continue
+                    # The other meters are still right, so keep the hour and
+                    # fill in what this counter usually adds at that time.
+                    for stat_dt in jumps:
+                        usual = by_hour.get(stat_dt.hour)
+                        if usual:
+                            hourly_net[stat_dt] = hourly_net.get(stat_dt, 0.0) + sum(
+                                usual
+                            ) / len(usual)
+                        else:
+                            unusable_hours.add(stat_dt)
+                            jumping_sensors.add(sensor_id)
+                    _LOGGER.warning(
+                        "PV production sensor %s jumped by more than %.0f kWh "
+                        "within an hour %d time(s) in the last %d days. Those "
+                        "hours use its usual production instead. Check the "
+                        "sensor in Developer Tools -> Statistics",
+                        sensor_id,
+                        _COUNTER_JUMP_KWH,
+                        len(jumps),
+                        self.history_days,
+                    )
                 pv_corrected = True
                 _LOGGER.debug(
                     "PV correction applied from %d production sensor(s)",
@@ -380,7 +499,7 @@ class ConsumptionForecastModel:
                     end_time,
                     battery_ids,
                     "hour",
-                    None,
+                    {"energy": UnitOfEnergy.KILO_WATT_HOUR},
                     {"change"},
                 )
                 # Both are non-negative cumulative counters; clamp so a bogus
@@ -390,6 +509,10 @@ class ConsumptionForecastModel:
                         result = _ts_and_value(stat, "change")
                         if result:
                             stat_dt, val = result
+                            if _is_jump(val):
+                                unusable_hours.add(stat_dt)
+                                jumping_sensors.add(sensor_id)
+                                continue
                             hourly_net[stat_dt] = hourly_net.get(stat_dt, 0.0) + max(
                                 0.0, val
                             )
@@ -398,6 +521,10 @@ class ConsumptionForecastModel:
                         result = _ts_and_value(stat, "change")
                         if result:
                             stat_dt, val = result
+                            if _is_jump(val):
+                                unusable_hours.add(stat_dt)
+                                jumping_sensors.add(sensor_id)
+                                continue
                             hourly_net[stat_dt] = hourly_net.get(stat_dt, 0.0) - max(
                                 0.0, val
                             )
@@ -420,8 +547,11 @@ class ConsumptionForecastModel:
             # season: 0=winter(DJF), 1=spring(MAM), 2=summer(JJA), 3=autumn(SON)
             hourly_values: dict[tuple[int, int], list[float]] = {}
             seasonal_values: dict[tuple[int, int, int], list[float]] = {}
-            dropped_outliers = 0
+            dropped_outliers = len(unusable_hours)
+            usable: dict[datetime, float] = {}
             for stat_dt, net_kwh in hourly_net.items():
+                if stat_dt in unusable_hours:
+                    continue
                 dt_local = dt_util.as_local(stat_dt)
                 val = max(0.0, net_kwh)
                 # Reject meter artefacts. An hourly "change" equals the average
@@ -431,9 +561,10 @@ class ConsumptionForecastModel:
                 # unbounded, and with only ~2 samples per (hour, weekday) bucket
                 # over 14 days a single one dominates the average and propagates
                 # into the DP cost.
-                if val > MAX_PLAUSIBLE_CONSUMPTION_KW:
+                if abs(net_kwh) > MAX_PLAUSIBLE_CONSUMPTION_KW:
                     dropped_outliers += 1
                     continue
+                usable[stat_dt] = val
                 key = (dt_local.hour, dt_local.weekday())
                 hourly_values.setdefault(key, []).append(val)
                 season = _get_season(dt_local.month)
@@ -443,14 +574,17 @@ class ConsumptionForecastModel:
 
             if dropped_outliers:
                 _LOGGER.warning(
-                    "Ignored %d implausible hourly sample(s) above %.0f kW while "
-                    "learning the consumption pattern. This points at a meter "
+                    "Ignored %d implausible hourly sample(s) while learning the "
+                    "consumption pattern: a household load beyond %.0f kW%s. This points at a meter "
                     "artefact in one of the configured energy sensors (a "
                     "total_increasing sensor that jumped or was replaced). Check "
                     "the statistics of your consumption/production/PV sensors "
                     "around the affected hours in Developer Tools -> Statistics.",
                     dropped_outliers,
                     MAX_PLAUSIBLE_CONSUMPTION_KW,
+                    f" or a jump in {', '.join(sorted(jumping_sensors))}"
+                    if jumping_sensors
+                    else "",
                 )
 
             # Rebuilt rather than updated in place, so a bucket whose samples
@@ -490,21 +624,145 @@ class ConsumptionForecastModel:
                 len(self._seasonal_pattern),
             )
 
+            if self.outdoor_temperature_sensor:
+                try:
+                    await self._async_learn_temperature(usable, start_time, end_time)
+                except Exception as err:
+                    _LOGGER.warning(
+                        "Could not read the outdoor temperature history of %s: %s",
+                        self.outdoor_temperature_sensor,
+                        err,
+                    )
+
         except ImportError:
             _LOGGER.debug("Recorder not available for consumption pattern")
         except Exception as err:
             _LOGGER.warning("Failed to update consumption pattern: %s", err)
 
+    async def _async_learn_temperature(
+        self,
+        hourly_load: dict[datetime, float],
+        start_time: datetime,
+        end_time: datetime,
+    ) -> None:
+        """Learn the load per hour of the day as a function of the temperature."""
+        from homeassistant.components.recorder.statistics import (
+            statistics_during_period,
+        )
+        from homeassistant.components.recorder.util import get_instance  # type: ignore[attr-defined, unused-ignore]
+
+        sensor_id = self.outdoor_temperature_sensor
+        assert sensor_id is not None
+        stats = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            start_time - timedelta(hours=_TEMPERATURE_WINDOW_HOURS),
+            end_time,
+            {sensor_id},
+            "hour",
+            {"temperature": UnitOfTemperature.CELSIUS},
+            {"mean"},
+        )
+        self._measured_temperatures = {}
+        for stat in stats.get(sensor_id, []):
+            mean = stat.get("mean")
+            if mean is None:
+                continue
+            start = datetime.fromtimestamp(stat["start"], tz=UTC)
+            self._measured_temperatures[_utc_hour(start)] = float(mean)
+        self._outdoor_temperatures.update(self._measured_temperatures)
+
+        samples: dict[int, list[tuple[float, float]]] = {}
+        for stat_dt, load in hourly_load.items():
+            degrees = self._heating_degrees(stat_dt)
+            if degrees is not None:
+                hour = dt_util.as_local(stat_dt).hour
+                samples.setdefault(hour, []).append((degrees, load))
+        fits = {
+            hour: _TemperatureFit.from_samples(values)
+            for hour, values in samples.items()
+            if len(values) >= _TEMPERATURE_MIN_SAMPLES
+        }
+        self._temperature_fits = fits
+        if not fits:
+            _LOGGER.warning(
+                "Not enough shared history of %s and the energy sensors to relate "
+                "consumption to the outdoor temperature; using the weekday pattern",
+                sensor_id,
+            )
+            return
+        _LOGGER.debug("Learned temperature dependence for %d hours", len(fits))
+
+    def update_temperature_offset(self, weather: dict[datetime, float]) -> None:
+        """Compare the sensor with the weather service over the same past hours.
+
+        A sensor on a sunny wall or near the heat pump reads differently, and
+        the forecast must be on the scale the fits were learned on. The last
+        offset is kept while too few hours overlap.
+        """
+        differences = [
+            self._measured_temperatures[hour] - temperature
+            for hour, temperature in weather.items()
+            if hour in self._measured_temperatures
+        ]
+        if len(differences) >= _TEMPERATURE_OFFSET_MIN_HOURS:
+            self._temperature_offset = sum(differences) / len(differences)
+
+    @property
+    def temperature_diagnostics(self) -> dict[str, Any]:
+        """Return what the temperature-dependent forecast is based on."""
+        return {
+            "sensor_configured": self.outdoor_temperature_sensor is not None,
+            "sensor_offset_c": round(self._temperature_offset, 2),
+            "heating_degrees_now": self._heating_degrees(dt_util.utcnow()),
+            "fits": {
+                str(hour): asdict(fit)
+                for hour, fit in sorted(self._temperature_fits.items())
+            },
+        }
+
+    def _heating_degrees(self, dt: datetime) -> float | None:
+        """Return how far the past day's average temperature is below the limit."""
+        end = _utc_hour(dt)
+        known = [
+            temperature
+            for h in range(_TEMPERATURE_WINDOW_HOURS)
+            if (temperature := self._outdoor_temperatures.get(end - timedelta(hours=h)))
+            is not None
+        ]
+        if len(known) < _TEMPERATURE_MIN_HOURS:
+            return None
+        return max(0.0, _HEATING_LIMIT_C - sum(known) / len(known))
+
+    def _expected_load(self, dt: datetime) -> float:
+        """Return the expected load at a local time.
+
+        Priority: temperature fit → seasonal pattern → hourly pattern → default.
+        """
+        fit = self._temperature_fits.get(dt.hour)
+        if fit is not None and (degrees := self._heating_degrees(dt)) is not None:
+            return fit.load(degrees)
+        hour, dow = dt.hour, dt.weekday()
+        seasonal_key = (hour, dow, _get_season(dt.month))
+        if seasonal_key in self._seasonal_pattern:
+            return self._seasonal_pattern[seasonal_key]
+        if (hour, dow) in self._hourly_pattern:
+            return self._hourly_pattern[(hour, dow)]
+        return calculate_consumption_pattern(hour, dow, self.base_consumption_kw)
+
     def forecast(
         self,
         hours: int = 24,
         start_time: datetime | None = None,
+        temperature_forecast: list[float] | None = None,
     ) -> list[float]:
         """Generate consumption forecast.
 
         Args:
             hours: Number of hours to forecast
             start_time: Start time for forecast (default: now)
+            temperature_forecast: Hourly outdoor temperature (°C) from the hour
+                of start_time; only used with an outdoor temperature sensor
 
         Returns:
             Consumption forecast in kW
@@ -512,25 +770,20 @@ class ConsumptionForecastModel:
         if start_time is None:
             start_time = dt_util.now()
 
-        forecast = []
-        for h in range(hours):
-            dt = _add_hours(start_time, h)
-            hour = dt.hour
-            dow = dt.weekday()
-            season = _get_season(dt.month)
-
-            # Priority: seasonal pattern → hourly pattern → default
-            seasonal_key = (hour, dow, season)
-            if seasonal_key in self._seasonal_pattern:
-                forecast.append(self._seasonal_pattern[seasonal_key])
-            elif (hour, dow) in self._hourly_pattern:
-                forecast.append(self._hourly_pattern[(hour, dow)])
-            else:
-                forecast.append(
-                    calculate_consumption_pattern(hour, dow, self.base_consumption_kw)
+        if self.outdoor_temperature_sensor and temperature_forecast:
+            first = _utc_hour(start_time)
+            oldest = first - timedelta(hours=2 * _TEMPERATURE_WINDOW_HOURS)
+            self._outdoor_temperatures = {
+                hour: value
+                for hour, value in self._outdoor_temperatures.items()
+                if hour >= oldest
+            }
+            for h, temperature in enumerate(temperature_forecast):
+                self._outdoor_temperatures[first + timedelta(hours=h)] = (
+                    temperature + self._temperature_offset
                 )
 
-        return forecast
+        return [self._expected_load(_add_hours(start_time, h)) for h in range(hours)]
 
     def get_current_consumption(self) -> float:
         """Get current consumption estimate from learned pattern.
@@ -541,16 +794,7 @@ class ConsumptionForecastModel:
         Returns:
             Current consumption in kW
         """
-        now = dt_util.now()
-        season = _get_season(now.month)
-        seasonal_key = (now.hour, now.weekday(), season)
-        if seasonal_key in self._seasonal_pattern:
-            return self._seasonal_pattern[seasonal_key]
-        if (now.hour, now.weekday()) in self._hourly_pattern:
-            return self._hourly_pattern[(now.hour, now.weekday())]
-        return calculate_consumption_pattern(
-            now.hour, now.weekday(), self.base_consumption_kw
-        )
+        return self._expected_load(dt_util.now())
 
 
 class PriceForecastModel:
@@ -885,12 +1129,14 @@ class NetLoadForecast:
         self,
         radiation_forecast: list[float],
         hours: int | None = None,
+        temperature_forecast: list[float] | None = None,
     ) -> tuple[list[float], list[float], list[float]]:
         """Generate net load forecast.
 
         Args:
             radiation_forecast: Solar radiation forecast in W/m2
             hours: Number of hours to forecast (default: len of radiation)
+            temperature_forecast: Hourly outdoor temperature in °C (optional)
 
         Returns:
             Tuple of (pv_forecast, consumption_forecast, net_load_forecast)
@@ -900,7 +1146,9 @@ class NetLoadForecast:
             hours = len(radiation_forecast)
 
         pv_forecast = self.pv_model.forecast_from_radiation(radiation_forecast[:hours])
-        consumption_forecast = self.consumption_model.forecast(hours)
+        consumption_forecast = self.consumption_model.forecast(
+            hours, temperature_forecast=temperature_forecast
+        )
 
         # Pad forecasts if needed
         while len(pv_forecast) < hours:

@@ -28,6 +28,7 @@ Only the **electricity price sensor** is required; see
 | Grid export sensors | kWh | Counter: delivered to the grid |
 | PV production sensors | kWh | Counter: total PV production |
 | Household load sensors | kWh | Counter: gross household load. Replaces the derivation below |
+| Outdoor temperature sensor | °C | Makes the consumption forecast [follow the weather](#heat-pump-or-electric-heating) |
 
 !!! danger "Do not confuse the kWh fields with the W fields"
     The W fields are live readings for real-time control; the kWh fields are counters for
@@ -84,6 +85,20 @@ The battery counters are set in each [battery subentry](#battery-subentry).
     | 5 kWh, all panels | AC charging only | 5 kWh | 3 kWh too high |
 
     If your hardware does not report the first pair, use **Household load sensors**.
+
+### Heat pump or electric heating
+
+By default each hour is the average of the same hour and weekday in the last 14 days, so two
+samples. That misses a change in the weather. With an **Outdoor temperature sensor**, each hour
+is learned from all 14 days, as a function of the average outdoor temperature of the past 24
+hours below 16 °C. The forecast then uses the Open-Meteo temperature,
+corrected for the average difference with your sensor over the past day.
+
+- The sensor needs long-term statistics (`state_class: measurement`).
+- Weekdays are no longer told apart. Leave the field empty when your weekly routine matters more
+  than the weather.
+- Until 7 days of shared history exist, or when the temperature is unknown, the weekday pattern
+  is used.
 
 ### Advanced
 
@@ -201,7 +216,13 @@ the sensors do not cover.
 | Degradation Cost per Cycle | 0–1.00 EUR/cycle | 0.42 | Battery wear per full charge and discharge |
 | Minimum Price Spread | 0–0.50 EUR/kWh | 0.05 | Margin a cycle must earn **on top of** losses and wear |
 | Zero Grid Deadband | 0–500 W | 50 | Smaller setpoint changes are not sent |
+| Zero Grid Offset | −500 to 500 W | 0 | Grid power that zero-grid control regulates to; positive = import, negative = export |
 | Manual Power Setpoint | ± max power (W) | 0 | Used in `manual` mode; positive = discharge |
+
+The deadband applies around the offset: a steady error below about twice the deadband is left
+alone. To keep the house from exporting, set the offset to at least twice the deadband. Short
+exports after a sudden load change remain possible. The offset needs the real-time loop, so it
+does nothing without grid power sensors, and it does not change the plan.
 
 A trade is planned when the spread exceeds roughly
 `(2 × degradation per kWh + min_price_spread) / √RTE`. With both at zero, the battery trades

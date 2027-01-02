@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -23,6 +24,7 @@ from custom_components.battery_controller.const import (
     CONF_POWER_PRODUCTION_SENSORS,
     CONF_PRICE_SENSOR,
     CONF_ZERO_GRID_DEADBAND_W,
+    CONF_ZERO_GRID_OFFSET_W,
     MODE_FOLLOW_SCHEDULE,
     MODE_HYBRID,
     MODE_MANUAL,
@@ -1902,14 +1904,19 @@ async def test_model_extension_slices_weather_from_its_own_anchor(
     assert reference["wind_forecast"][0] == pytest.approx(0.1)
 
 
-def test_controller_deadband_follows_the_live_option(hass, monkeypatch):
-    """The number entity's deadband reaches the controller without a reload."""
+def test_controller_tuning_follows_the_live_options(hass, monkeypatch):
+    """The number entities' tuning reaches the controller without a reload."""
     coord = _make_coordinator(hass)
     live_entry = MagicMock()
-    live_entry.options = {CONF_ZERO_GRID_DEADBAND_W: 300.0}
+    live_entry.options = {
+        CONF_ZERO_GRID_DEADBAND_W: 300.0,
+        CONF_ZERO_GRID_OFFSET_W: 60.0,
+    }
     monkeypatch.setattr(hass.config_entries, "async_get_entry", lambda eid: live_entry)
 
+    coord._zero_grid_offset_applies = True
     coord._control_action(
+        grid_is_live=True,
         current_grid_w=0.0,
         current_soc_kwh=5.0,
         current_battery_w=0.0,
@@ -1918,6 +1925,7 @@ def test_controller_deadband_follows_the_live_option(hass, monkeypatch):
     )
 
     assert coord.zero_grid_controller.config.deadband_w == 300.0
+    assert coord.zero_grid_controller.config.offset_w == 60.0
 
 
 @pytest.mark.asyncio
@@ -1983,6 +1991,61 @@ async def test_feed_in_sensor_without_usable_periods_uses_fixed_price(
     await h.run()
 
     assert h.captured["feed_in"] == pytest.approx([0.07, 0.07])
+
+
+@pytest.mark.asyncio
+async def test_effective_price_is_the_feed_in_price_during_a_surplus(optimization_run):
+    """Only the hour the plan exports in is priced at the feed-in price."""
+    h = optimization_run()
+    h.prices = [0.20, 0.22, 0.24]
+    h.pv = [0.0, 3.0, 0.0]
+
+    data = await h.run()
+
+    assert data["effective_price_forecast"] == pytest.approx([0.20, 0.07, 0.24])
+    assert data["price_period_starts"] == [
+        h.now + timedelta(hours=hour) for hour in range(3)
+    ]
+    assert data["estimated_prices_from"] is None
+
+
+@pytest.mark.asyncio
+async def test_stored_surplus_is_priced_after_wear_and_spread(optimization_run):
+    """Charging from PV: stored value minus what storing costs."""
+    h = optimization_run()
+    h.prices = [0.30, 0.30]
+    h.pv = [1.5, 0.0]
+    h.entry_options = {"min_price_spread": 0.04}
+    h.result = replace(
+        h._result(),
+        power_schedule_kw=[1.0, -0.5],
+        mode_schedule=["charging", "discharging"],
+        shadow_price_eur_kwh=0.25,
+    )
+
+    data = await h.run()
+
+    config = h.captured["battery_config"]
+    wear = h.captured["degradation_cost_per_kwh"]
+    assert wear > 0
+    stored = config.charge_efficiency * (0.25 - wear - 0.02)
+    assert 0.07 < stored < 0.30
+    # The battery covers the house in the second hour: the buy price
+    assert data["effective_price_forecast"] == pytest.approx([stored, 0.30])
+
+
+@pytest.mark.asyncio
+async def test_estimated_prices_are_marked(optimization_run, monkeypatch):
+    """The model extends the horizon; its first period is published."""
+    h = optimization_run()
+    h.price_model_has_data = True
+    monkeypatch.setattr(
+        h.coord._price_model, "forecast", lambda hours=24, **_kw: [0.2] * hours
+    )
+
+    data = await h.run()
+
+    assert data["estimated_prices_from"] == h.now + timedelta(hours=2)
 
 
 @pytest.mark.asyncio

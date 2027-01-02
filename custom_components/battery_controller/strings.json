@@ -23,6 +23,7 @@
               "grid_import_sensors": "Grid import sensors (kWh, e.g. DSMR)",
               "grid_export_sensors": "Grid export sensors (kWh, e.g. DSMR)",
               "gross_load_sensors": "Household load sensors (kWh, optional override)",
+              "outdoor_temperature_sensor": "Outdoor temperature sensor (optional)",
               "pv_production_sensors": "PV production sensors (kWh)"
             },
             "data_description": {
@@ -32,6 +33,7 @@
               "grid_import_sensors": "Cumulative kWh drawn from the grid. Household load is not configured but derived: gross = import − export + PV + discharge − charge, using this field, the export and PV fields below, and the energy counters on each battery.",
               "grid_export_sensors": "Cumulative kWh fed back to the grid. Without it, PV that went out to the grid would be counted as consumption the house never drew.",
               "gross_load_sensors": "Only if you have a meter between the inverter and the house. It measures household load directly, so when set the calculation above is skipped entirely. More accurate than summing several meters, and the only workable source when a term is unmeasurable — for example DC-coupled PV with no DC counter. Leave empty otherwise.",
+              "outdoor_temperature_sensor": "Makes the consumption forecast follow the outdoor temperature: recommended with a heat pump or other electric heating. Every hour of the day is then learned from all of the last 14 days instead of only the same weekday. The sensor needs long-term statistics.",
               "pv_production_sensors": "Cumulative kWh from PV inverters — the PV term of that same reconstruction, covering the production that served the house rather than the grid. Without it the integration falls back to its own PV forecast history, which is less accurate."
             }
           },
@@ -152,6 +154,7 @@
               "grid_import_sensors": "Grid import sensors (kWh, e.g. DSMR)",
               "grid_export_sensors": "Grid export sensors (kWh, e.g. DSMR)",
               "gross_load_sensors": "Household load sensors (kWh, optional override)",
+              "outdoor_temperature_sensor": "Outdoor temperature sensor (optional)",
               "pv_production_sensors": "PV production sensors (kWh)"
             },
             "data_description": {
@@ -161,6 +164,7 @@
               "grid_import_sensors": "Cumulative kWh drawn from the grid. Household load is not configured but derived: gross = import − export + PV + discharge − charge, using this field, the export and PV fields below, and the energy counters on each battery.",
               "grid_export_sensors": "Cumulative kWh fed back to the grid. Without it, PV that went out to the grid would be counted as consumption the house never drew.",
               "gross_load_sensors": "Only if you have a meter between the inverter and the house. It measures household load directly, so when set the calculation above is skipped entirely. More accurate than summing several meters, and the only workable source when a term is unmeasurable — for example DC-coupled PV with no DC counter. Leave empty otherwise.",
+              "outdoor_temperature_sensor": "Makes the consumption forecast follow the outdoor temperature: recommended with a heat pump or other electric heating. Every hour of the day is then learned from all of the last 14 days instead of only the same weekday. The sensor needs long-term statistics.",
               "pv_production_sensors": "Cumulative kWh from PV inverters — the PV term of that same reconstruction, covering the production that served the house rather than the grid. Without it the integration falls back to its own PV forecast history, which is less accurate."
             }
           },
@@ -386,6 +390,9 @@
       "shadow_price": {
         "name": "Shadow Price of Storage"
       },
+      "effective_price": {
+        "name": "Effective Electricity Price"
+      },
       "current_grid_power": {
         "name": "Current Grid Power"
       },
@@ -432,6 +439,9 @@
       },
       "zero_grid_deadband": {
         "name": "Zero Grid Deadband"
+      },
+      "zero_grid_offset": {
+        "name": "Zero Grid Offset"
       },
       "manual_power_setpoint": {
         "name": "Manual Power Setpoint"

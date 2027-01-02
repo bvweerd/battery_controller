@@ -7,7 +7,7 @@ per-array device logic, and the platform setup all live here.
 from __future__ import annotations
 
 from datetime import timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
@@ -42,6 +42,7 @@ from custom_components.battery_controller.sensor import (
     ConsumptionForecastSensor,
     CurrentGridPowerSensor,
     DischargeEfficiencyCalibrationSensor,
+    EffectivePriceSensor,
     NetGridForecastSensor,
     OptimizationStatusSensor,
     PVArrayCalibrationSensor,
@@ -822,6 +823,207 @@ class TestBatteryShadowPriceSensor:
 
 
 # ---------------------------------------------------------------------------
+# EffectivePriceSensor
+# ---------------------------------------------------------------------------
+
+
+class TestEffectivePriceSensor:
+    def _sensor(self, data=None):
+        return EffectivePriceSensor(
+            _make_opt_coord(data), _make_device(), _make_entry()
+        )
+
+    def _hourly(self, first_start, prices):
+        return self._sensor(
+            {
+                "price_period_starts": [
+                    first_start + timedelta(hours=i) for i in range(len(prices))
+                ],
+                "effective_price_forecast": prices,
+                "price_interval": 60,
+            }
+        )
+
+    def test_state_is_the_current_period(self):
+        start = dt_util.utcnow() - timedelta(minutes=10)
+        assert self._hourly(start, [0.123456, 0.3]).native_value == 0.12346
+
+    def test_paused_plan_moves_on_with_the_clock(self):
+        start = dt_util.utcnow() - timedelta(minutes=70)
+        assert self._hourly(start, [0.1, 0.3]).native_value == 0.3
+
+    def test_unknown_once_the_plan_has_run_out(self):
+        start = dt_util.utcnow() - timedelta(hours=5)
+        assert self._hourly(start, [0.1, 0.3]).native_value is None
+
+    def test_unknown_without_a_plan(self):
+        sensor = self._sensor({})
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {
+            "raw_today": [],
+            "raw_tomorrow": [],
+            "estimated_from": None,
+        }
+
+    def test_forecast_covers_whole_local_days(self, freezer):
+        midnight = dt_util.start_of_local_day() + timedelta(days=1)
+        freezer.move_to(midnight - timedelta(minutes=20))
+        first = dt_util.as_utc(midnight) - timedelta(minutes=30)
+        attrs = self._sensor(
+            {
+                "price_period_starts": [
+                    first + timedelta(minutes=15 * i) for i in range(4)
+                ],
+                "effective_price_forecast": [0.1, 0.2, 0.3, 0.4],
+                "estimated_prices_from": dt_util.as_utc(midnight),
+                "price_interval": 15,
+            }
+        ).extra_state_attributes
+        today = [p["value"] for p in attrs["raw_today"]]
+        tomorrow = [p["value"] for p in attrs["raw_tomorrow"]]
+        # Position is time: unknown and unplanned periods keep their place
+        assert today[-2:] == [0.1, 0.2]
+        assert set(today[:-2]) == {None}
+        assert tomorrow[:2] == [0.3, 0.4]
+        assert set(tomorrow[2:]) == {None}
+        assert attrs["raw_today"][-1]["end"] == attrs["raw_tomorrow"][0]["start"]
+        assert attrs["raw_tomorrow"][0]["start"] == midnight.isoformat()
+        assert attrs["estimated_from"] == midnight.isoformat()
+
+    @pytest.mark.parametrize(
+        "now, today, tomorrow",
+        [
+            ("2027-01-01T09:00:00+00:00", 96, 96),
+            ("2027-03-28T09:00:00+00:00", 92, 96),  # clock forward today
+            ("2027-10-30T09:00:00+00:00", 96, 100),  # clock back tomorrow
+        ],
+    )
+    def test_day_length_follows_the_clock_change(self, freezer, now, today, tomorrow):
+        zone = dt_util.get_default_time_zone()
+        dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/Amsterdam"))
+        try:
+            freezer.move_to(now)
+            first = dt_util.utcnow()
+            attrs = self._sensor(
+                {
+                    "price_period_starts": [
+                        first + timedelta(minutes=15 * i) for i in range(144)
+                    ],
+                    "effective_price_forecast": [0.1] * 144,
+                    "price_interval": 15,
+                }
+            ).extra_state_attributes
+        finally:
+            dt_util.set_default_time_zone(zone)
+        assert len(attrs["raw_today"]) == today
+        assert len(attrs["raw_tomorrow"]) == tomorrow
+
+    def _planned(self, first, prices, **extra):
+        return {
+            "price_period_starts": [
+                first + timedelta(minutes=15 * i) for i in range(len(prices))
+            ],
+            "effective_price_forecast": prices,
+            "price_interval": 15,
+            **extra,
+        }
+
+    def _values(self, sensor):
+        midnight = dt_util.as_utc(dt_util.start_of_local_day())
+        return {
+            round(
+                (dt_util.parse_datetime(p["start"]) - midnight).total_seconds() / 900
+            ): p["value"]
+            for p in sensor.extra_state_attributes["raw_today"]
+        }
+
+    def _update(self, sensor, data):
+        sensor.coordinator.data = data
+        with patch.object(sensor, "async_write_ha_state"):
+            sensor._handle_coordinator_update()
+
+    def test_passed_periods_keep_their_price(self, freezer):
+        midnight = dt_util.start_of_local_day() + timedelta(days=1)
+        utc = dt_util.as_utc(midnight)
+        freezer.move_to(utc + timedelta(minutes=5))
+        sensor = self._sensor(self._planned(utc, [0.1, 0.2, 0.3]))
+        # A new plan for the same period replaces its price
+        self._update(sensor, self._planned(utc, [0.15, 0.2, 0.3]))
+        # The next plan starts two periods later
+        freezer.move_to(utc + timedelta(minutes=35))
+        self._update(
+            sensor,
+            self._planned(
+                utc + timedelta(minutes=30),
+                [0.33, 0.4],
+                started_prices_today={utc: 0.9, utc + timedelta(minutes=15): 0.25},
+            ),
+        )
+        values = self._values(sensor)
+        # Kept, bought (no plan was seen in that period), planned
+        assert [values[i] for i in range(4)] == [0.15, 0.25, 0.33, 0.4]
+        # Yesterday is forgotten
+        freezer.move_to(utc + timedelta(days=1, minutes=5))
+        self._update(sensor, self._planned(utc + timedelta(days=1), [0.5]))
+        assert list(sensor._started.values()) == [0.5]
+
+    def test_prices_are_kept_when_the_model_extends_the_horizon(self, freezer):
+        utc = dt_util.as_utc(dt_util.start_of_local_day() + timedelta(days=1))
+        freezer.move_to(utc + timedelta(minutes=5))
+        sensor = self._sensor(
+            self._planned(utc, [0.1], price_forecast_source="live+historical_model")
+        )
+        assert sensor.extra_restore_state_data.as_dict() == {
+            "started": {utc.isoformat(): 0.1}
+        }
+
+    def test_a_paused_plan_does_not_keep_its_estimated_part(self, freezer):
+        utc = dt_util.as_utc(dt_util.start_of_local_day() + timedelta(days=1))
+        freezer.move_to(utc + timedelta(minutes=5))
+        plan = self._planned(
+            utc,
+            [0.1, 0.2, 0.9, 0.9],
+            price_forecast_source="live+historical_model",
+            estimated_prices_from=utc + timedelta(minutes=30),
+        )
+        sensor = self._sensor(plan)
+        freezer.move_to(utc + timedelta(minutes=50))
+        self._update(sensor, plan)
+        assert list(sensor._started.values()) == [0.1, 0.2]
+
+    def test_estimates_are_not_kept(self, freezer):
+        """During an outage of the price sensor the plan rests on a model."""
+        utc = dt_util.as_utc(dt_util.start_of_local_day() + timedelta(days=1))
+        freezer.move_to(utc + timedelta(minutes=5))
+        sensor = self._sensor(
+            self._planned(utc, [0.9], price_forecast_source="historical_model")
+        )
+        freezer.move_to(utc + timedelta(minutes=20))
+        self._update(
+            sensor,
+            self._planned(
+                utc + timedelta(minutes=15), [0.3], started_prices_today={utc: 0.2}
+            ),
+        )
+        assert self._values(sensor)[0] == 0.2
+
+    async def test_passed_prices_survive_a_restart(self, freezer):
+        utc = dt_util.as_utc(dt_util.start_of_local_day() + timedelta(days=1))
+        freezer.move_to(utc + timedelta(minutes=5))
+        before = self._sensor(self._planned(utc, [0.1, 0.2]))
+        stored = before.extra_restore_state_data
+
+        freezer.move_to(utc + timedelta(minutes=20))
+        after = self._sensor(self._planned(utc + timedelta(minutes=15), [0.22]))
+        with patch.object(
+            after, "async_get_last_extra_data", AsyncMock(return_value=stored)
+        ):
+            await after.async_added_to_hass()
+        values = self._values(after)
+        assert [values[0], values[1]] == [0.1, 0.22]
+
+
+# ---------------------------------------------------------------------------
 # CurrentGridPowerSensor
 # ---------------------------------------------------------------------------
 
@@ -1171,7 +1373,7 @@ async def test_sensor_async_setup_entry_no_subentries():
 
     # Main entity list added
     assert len(added_calls) >= 1
-    assert len(added_calls[0][0]) == 18  # 18 main sensors
+    assert len(added_calls[0][0]) == 19  # 19 main sensors
 
 
 @pytest.mark.asyncio
@@ -1369,6 +1571,7 @@ _NATIVE_VALUE_SENSORS = [
     (WindSpeedSensor, "forecast"),
     (BatteryDailySavingsSensor, "opt"),
     (BatteryShadowPriceSensor, "opt"),
+    (EffectivePriceSensor, "opt"),
     (CurrentGridPowerSensor, "opt"),
     (BatteryGridSetpointSensor, "opt"),
     (BatteryControlModeSensor, "opt"),
@@ -1381,6 +1584,7 @@ _EXTRA_ATTR_SENSORS = [
     (PVForecastSensor, "forecast"),
     (BatteryDailySavingsSensor, "opt"),
     (BatteryShadowPriceSensor, "opt"),
+    (EffectivePriceSensor, "opt"),
 ]
 
 

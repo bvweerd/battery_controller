@@ -459,6 +459,37 @@ async def test_optimizer_run_does_not_balance_on_an_estimated_grid(optimization_
     assert h.coord.stand_down_reason == "grid_sensors_unavailable"
 
 
+async def test_grid_dropout_holds_the_setpoint_with_an_offset(
+    optimization_run, monkeypatch
+):
+    """An offset must not make the loop integrate while the meter is silent."""
+    h = optimization_run()
+    h.coord._control_mode = MODE_ZERO_GRID
+    h.coord._power_consumption_sensors = ["sensor.grid_import"]
+    monkeypatch.setattr(h.coord, "_zero_grid_offset_w", lambda: 200.0)
+    h.grid_w = None
+    await h.run()
+
+    controller = h.coord.zero_grid_controller
+    assert controller.get_control_action.call_args.kwargs["mode"] == "zero_grid"
+    assert controller.get_control_action.call_args.kwargs["current_grid_w"] == 0.0
+    assert controller.config.offset_w == 0.0
+
+
+@pytest.mark.parametrize("lag", [0, 1])
+@pytest.mark.parametrize("offset_w", [100.0, -100.0])
+async def test_zero_grid_mode_settles_at_the_offset(rig, offset_w, lag):
+    """The meter ends at the offset, also when it lags a tick."""
+    r = rig(
+        control_mode=MODE_ZERO_GRID,
+        zero_grid_offset_w=offset_w,
+        zero_grid_deadband_w=0.0,
+    )
+    r.command("zero_grid", 0.0)
+    setpoint = await r.settle(house_w=1000, lag=lag, ticks=40)
+    assert 1000 + setpoint == pytest.approx(offset_w, abs=5)
+
+
 async def test_soc_limit_still_applies_without_a_grid_reading(rig):
     """A manual discharge used to run past the minimum until the next run."""
     r = rig(control_mode=MODE_MANUAL, manual_power_setpoint_w=3000)

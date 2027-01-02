@@ -372,7 +372,11 @@ async def test_weather_outage_does_not_shorten_the_consumption_forecast(hass):
         coord = ForecastCoordinator(hass, weather_coord, _minimal_config())
         coord.net_load_model = MagicMock()
         coord.net_load_model.forecast = MagicMock(
-            side_effect=lambda radiation: (None, [0.4] * len(radiation), None)
+            side_effect=lambda radiation, **_: (
+                None,
+                [0.4] * len(radiation),
+                None,
+            )
         )
         result = await coord._async_update_data()
 

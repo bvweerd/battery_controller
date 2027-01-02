@@ -24,8 +24,13 @@ publishes 0 W.
 Each tick corrects half of the remaining error:
 
 ```
-target = last_target − 0.5 × grid_power
+target = last_target − 0.5 × (grid_power − offset)
 ```
+
+The **Zero Grid Offset** is 0 W by default. Set it to 50 W to aim for a small import, or to
+−50 W for a small export. In the hybrid modes it applies
+when the plan leaves the battery free, not when the battery only stores surplus during a hold.
+The battery does what the offset asks: at 50 W it charges from the grid when the house draws less.
 
 A step in load is compensated to within 5 % after about 4 ticks (40 s by default). With a full
 correction, one tick of delay in the meter or inverter made the loop swing forever between 0

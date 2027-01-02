@@ -13,6 +13,7 @@
       "wind_speed_ms": { "default": "mdi:weather-windy" },
       "daily_savings": { "default": "mdi:currency-eur" },
       "shadow_price": { "default": "mdi:battery-arrow-up" },
+      "effective_price": { "default": "mdi:cash-clock" },
       "current_grid_power": { "default": "mdi:transmission-tower" },
       "battery_setpoint": { "default": "mdi:battery-arrow-up-down" },
       "control_mode": { "default": "mdi:tune" },
@@ -23,7 +24,8 @@
       "max_soc_percent": { "default": "mdi:battery-high" },
       "degradation_cost": { "default": "mdi:currency-eur" },
       "min_price_spread": { "default": "mdi:swap-vertical" },
-      "zero_grid_deadband": { "default": "mdi:sine-wave" }
+      "zero_grid_deadband": { "default": "mdi:sine-wave" },
+      "zero_grid_offset": { "default": "mdi:plus-minus-variant" }
     },
     "select": {
       "control_mode": { "default": "mdi:tune-variant" }

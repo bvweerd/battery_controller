@@ -49,6 +49,7 @@ from .helpers import (
     extract_price_forecast_with_timestamps,
     hold_missing_periods,
     resample_to_steps,
+    started_prices_today,
     state_has_value,
     synthesize_timestamps,
     usable_state,
@@ -59,7 +60,11 @@ from .optimization_fail_safe import (
     STAND_DOWN_UNTIL_NEXT_RUN,
     FailSafeControl,
 )
-from .optimizer import optimize_battery_schedule
+from .optimizer import (
+    effective_prices,
+    optimize_battery_schedule,
+    planned_net_grid_kw,
+)
 from .storage_tax import PlanInputs, optimize_with_storage_credit
 from .storage_tax_tracker import GridShareTracker
 
@@ -1055,6 +1060,9 @@ class OptimizationCoordinator(FailSafeControl):
 
         # price_forecast is already at native price_interval resolution — no resample needed.
         resampled_prices = price_forecast
+        known_steps = (
+            0 if price_forecast_source == "historical_model" else len(price_forecast)
+        )
 
         # Extend horizon with historical model if live forecast covers less than 36 hours
         min_horizon_steps = 36 * 60 // price_interval
@@ -1579,6 +1587,40 @@ class OptimizationCoordinator(FailSafeControl):
             "price_forecast_model": price_forecast_model,
             "feed_in_price_forecast_model": feed_in_price_forecast_model,
             "feed_in_price_forecast": resampled_feed_in,
+            "effective_price_forecast": effective_prices(
+                planned_net_grid_kw(
+                    battery_config,
+                    result.power_schedule_kw,
+                    result.soc_schedule_kwh,
+                    pv_forecast,
+                    consumption_forecast,
+                    step_durations_hours,
+                    pv_dc_forecast,
+                ),
+                result.power_schedule_kw,
+                resampled_prices,
+                resampled_feed_in,
+                # Storing a kWh also costs wear and half the price spread, as in
+                # the objective of the plan.
+                charge_value=battery_config.charge_efficiency
+                * (
+                    result.surplus_value_eur_kwh
+                    - degradation_cost_per_kwh
+                    - max(0.0, min_spread) / 2
+                ),
+                export_credit_forecast=result.export_credit_forecast,
+            ),
+            "price_period_starts": price_start_times[:n_steps],
+            # Buy prices of today so far, for graphs that look back.
+            "started_prices_today": (
+                started_prices_today(price_state) if price_state is not None else {}
+            ),
+            # Prices from here on are estimates of the historical model.
+            "estimated_prices_from": (
+                price_start_times[known_steps]
+                if known_steps < min(n_steps, len(price_start_times))
+                else None
+            ),
             "price_interval": price_interval,
             "charge_eff_correction": round(self.charge_eff_correction, 4),
             "charge_eff_samples": self.charge_eff_sample_count,
