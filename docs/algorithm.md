@@ -287,6 +287,11 @@ plan holds the battery, a trade with the grid was refused, or Hybrid+ found stor
 worthwhile, so those regulate to 0 W. The
 offset only steers the real-time loop; the DP does not know it.
 
+**One correction per reading.** Every zero-grid correction takes half of the error off. While the
+real-time loop runs, only the loop corrects, and an optimizer run holds the setpoint within the SoC
+limits and the grid connection cap. A run does correct at the start, after a missed tick, after
+another mode, and when a silent grid sensor makes the loop hold.
+
 **PV Curtailed switch.** For PV inverters that shut down at negative prices: the optimizer
 gets a PV forecast of zero, and zero-grid mode follows the schedule instead of the meter.
 Meant to be set by an automation that watches the inverter.

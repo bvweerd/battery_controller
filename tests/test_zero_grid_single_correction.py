@@ -83,15 +83,30 @@ async def test_run_corrects_when_the_loop_does_not(
     assert await _run(harness, 31) == pytest.approx(1291.0)
 
 
-async def test_stale_tick_leaves_the_correction_to_the_run(
-    harness: OptimizationRunHarness,
-) -> None:
-    """A run is what frees a loop that is stuck on a silent sensor."""
+async def test_silent_sensor(harness: OptimizationRunHarness) -> None:
+    """A silent sensor gets one step per tick or run, and a run frees the loop."""
     await _started(harness)
     harness.coord._find_stale_power_sensor = lambda limit_s: (GRID, 99.0)
     harness.coord._last_grid_reading_w = -1023.0
+    # The one step away from zero that a silent sensor is allowed.
+    assert await _tick(harness) == pytest.approx(779.5)
+    assert await _run(harness, 2) == pytest.approx(779.5)
+    # After that the loop refuses, and a later run may correct.
+    assert await _tick(harness, 20) == pytest.approx(779.5)
+    assert await _run(harness, 20) == pytest.approx(1291.0)
+
+
+async def test_setpoint_of_another_mode_is_not_held(
+    harness: OptimizationRunHarness,
+) -> None:
+    """A manual charge must not go on after switching back to zero_grid."""
+    await _started(harness)
     await _tick(harness)
-    assert not harness.coord._realtime_loop_corrects
+    harness.coord.data = harness.coord._data_with_action(
+        harness.coord.data, "manual", 3000.0
+    )
+    harness.grid_w = 2000.0
+    assert await _run(harness, 2) == pytest.approx(2000.0)
 
 
 async def test_held_setpoint_respects_the_limits(

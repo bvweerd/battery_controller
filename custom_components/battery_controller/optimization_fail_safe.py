@@ -252,6 +252,10 @@ class FailSafeControl(ModeResolution):
             else 0.0
         )
         previous_target_w = self.zero_grid_controller.last_target_w
+        if kwargs["mode"] != "zero_grid":
+            # The next zero_grid step starts from a setpoint that was never
+            # corrected, so there is nothing worth holding.
+            self._zero_grid_corrected_at = None
         if hold_zero_grid and kwargs["mode"] == "zero_grid":
             # Exactly on target: no error to correct.
             on_target_w = self.zero_grid_controller.config.offset_w
